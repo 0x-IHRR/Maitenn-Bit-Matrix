@@ -18,6 +18,7 @@
     return esc(`${Number(pick('month'))}/${Number(pick('day'))} ${pick('hour')}:${pick('minute')}`);
   }
   function sourceChip(source, stale) {
+    if (source === 'legacy') return '<span class="st-chip idle"><i>历</i>历史导入</span>';
     if (stale) return '<span class="st-chip awaiting_user"><i>C</i>缓存</span>';
     if (source === 'A') return '<span class="st-chip published"><i>A</i>公开接口</span>';
     if (source === 'B') return '<span class="st-chip scheduled"><i>B</i>备用 CLI</span>';

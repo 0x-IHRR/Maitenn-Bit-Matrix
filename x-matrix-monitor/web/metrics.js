@@ -4,6 +4,7 @@ function metricText(value) {
   return Number(value).toLocaleString('zh-CN');
 }
 function sourceText(source, stale) {
+  if (source === 'legacy') return '历史导入';
   if (stale) return 'C 缓存';
   if (source === 'A') return 'A 公开接口';
   if (source === 'B') return 'B 备用 CLI';

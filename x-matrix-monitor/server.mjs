@@ -10,6 +10,7 @@ import { requestAllowed } from './lib/guard.mjs';
 import { readTunnel } from './lib/tunnel.mjs';
 import { loadMatrix, loadPosts } from './lib/matrix-query.mjs';
 import { loadStoredReports, rebuildReports } from './lib/reports.mjs';
+import { backupDatabase } from './lib/backup.mjs';
 import { LIMITS } from './lib/plan.mjs';
 import { shanghaiDate } from './lib/dates.mjs';
 import { healthIssues } from './lib/review.mjs';
@@ -233,7 +234,12 @@ export async function startServer(options = {}) {
   const db = openDatabase(dbPath);
   if (options.seed) seedIfNew(db, cfg.dataDir, existed);
   try { syncWatchlist(db, cfg.dataDir); } catch { /* 名单文件还没准备好时先跳过 */ }
-  const timer = setInterval(() => { try { syncWatchlist(db, cfg.dataDir); } catch { /* 下一分钟再试 */ } }, 60000);
+  const keepBackup = () => { try { backupDatabase(db, cfg.dataDir, { keep: cfg.backupKeep }); } catch { /* 下一轮再备 */ } };
+  keepBackup();
+  const timer = setInterval(() => {
+    try { syncWatchlist(db, cfg.dataDir); } catch { /* 下一分钟再试 */ }
+    keepBackup();
+  }, 60000);
   timer.unref?.();
   const handler = createHandler({ appRoot: cfg.appRoot, dataDir: cfg.dataDir, key, db });
   const server = http.createServer((req, res) => {

@@ -7,6 +7,13 @@ const APP_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'
 export const DEFAULT_DATA_DIR = '/workspace/x-matrix-monitor-data';
 export const DEFAULT_PORT = 8791;
 
+function backupKeep(value) {
+  if (value == null || value === '') return 14;
+  const number = Number(value);
+  if (!Number.isInteger(number) || number < 1 || number > 365) throw new Error('备份保留份数要在 1 到 365 之间');
+  return number;
+}
+
 function readConfigFile(configPath) {
   const candidate = configPath || process.env.XM_CONFIG || path.join(APP_ROOT, 'config.json');
   if (!candidate || !fs.existsSync(candidate)) return {};
@@ -29,6 +36,7 @@ export function resolveConfig({ dataDir, port, configPath } = {}) {
     port: portNum,
     tunnelBin: String(tunnelBin),
     dramaSheet: String(process.env.XM_DRAMA_SHEET || file.dramaSheet || ''),
+    backupKeep: backupKeep(process.env.XM_BACKUP_KEEP ?? file.backupKeep),
   };
 }
 

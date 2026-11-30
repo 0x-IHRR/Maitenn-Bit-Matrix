@@ -14,6 +14,8 @@ import { loadDemo } from './lib/demo.mjs';
 import { loadPagesDemo } from './lib/pages-demo.mjs';
 import { loadReportsDemo } from './lib/reports-demo.mjs';
 import { exportDramaSheet } from './lib/drama-sheet.mjs';
+import { ingestLegacy } from './lib/legacy.mjs';
+import { backupDatabase, restoreDatabase } from './lib/backup.mjs';
 import { importSeed, seedIfNew, syncWatchlist } from './lib/watchlist.mjs';
 
 function commandOf(pid) {
@@ -305,6 +307,36 @@ if (isMain) {
         console.log(`追加周报 ${result.added} 行，粉丝快照 ${result.snapshots} 行。`);
       } finally { db.close(); }
     }
+    else if (command === 'ingest-legacy') {
+      const files = position.slice(1);
+      if (!files.length) throw new Error('用法：node cli.mjs ingest-legacy [--dry-run] <快照.json> [更多文件.csv/.xlsx]');
+      const { cfg, db } = openConfigured(flags);
+      try {
+        const stats = ingestLegacy({ db, files, dryRun: flags['dry-run'] === true });
+        const verb = stats.dryRun ? '试运行，没有写入' : '已写入';
+        console.log(`历史导入：${verb}`);
+        console.log(`文件 ${stats.files} 份`);
+        console.log(`粉丝快照 新增 ${stats.accountSnapshots}，重复跳过 ${stats.accountDuplicates}`);
+        console.log(`帖子快照 新增 ${stats.postSnapshots}，重复跳过 ${stats.postDuplicates}`);
+        console.log(`历史帖 ${stats.legacyPosts}，无法分类 ${stats.unclassified}，转发丢掉 ${stats.repostsDropped}`);
+        console.log(`封禁信号 ${stats.suspendedSignals}，不在名单里的快照 ${stats.notListed}，名单更新 ${stats.watchlistUpdated}`);
+      } finally { db.close(); }
+    }
+    else if (command === 'backup') {
+      const { cfg, db } = openConfigured(flags);
+      try {
+        const result = backupDatabase(db, cfg.dataDir, { keep: cfg.backupKeep, force: true });
+        console.log(`备份：${result.file}`);
+      } finally { db.close(); }
+    }
+    else if (command === 'restore') {
+      if (!arg) throw new Error('用法：node cli.mjs restore <备份文件>');
+      const cfg = resolveConfig({ dataDir: flags['data-dir'] });
+      assertSafeDataDir(cfg.dataDir, cfg.appRoot);
+      const source = path.resolve(arg);
+      const target = restoreDatabase(cfg.dataDir, source);
+      console.log(`已恢复：${target}`);
+    }
     else if (command === 'import-seed') {
       const { db, cfg } = openConfigured({ ...flags, 'no-seed': true });
       try {
@@ -319,6 +351,9 @@ if (isMain) {
       console.error('      node cli.mjs load-reports-demo');
       console.error('      node cli.mjs export drama-weekly [--out 路径]');
       console.error('      node cli.mjs import-seed');
+      console.error('      node cli.mjs ingest-legacy [--dry-run] <文件>...');
+      console.error('      node cli.mjs backup');
+      console.error('      node cli.mjs restore <备份文件>');
       console.error('      node cli.mjs ensure-server [--no-tunnel] | node cli.mjs stop');
       process.exitCode = 2;
     }

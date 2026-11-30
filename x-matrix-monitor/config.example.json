@@ -6,5 +6,6 @@
   "tunnel": {
     "bin": "cloudflared"
   },
-  "dramaSheet": ""
+  "dramaSheet": "",
+  "backupKeep": 14
 }

@@ -221,6 +221,44 @@ node cli.mjs load-reports-demo
 node cli.mjs ensure-server --no-tunnel
 ```
 
+## 日常运行
+
+在数据目录已经设好、服务已经用 `ensure-server` 拉起来之后，每天的顺序是：
+
+```bash
+cd /path/to/Maitenn-Bit-Matrix/x-matrix-monitor
+export XM_DATA_DIR=/var/lib/x-matrix-monitor-data
+node cli.mjs plan --day-left 900
+# 外部工具按 plans/latest.json 去读公开数据，把原始 JSON 放到 raw/<run_id>/
+node cli.mjs ingest <run_id>
+```
+
+不带 `--list` 的 `plan` 会补上当天已经到点、还没有成功记录的矩阵档和对标档，矩阵号在前。额度不够时只跑矩阵号。
+
+页面上的「生成」只重算日报、周报、月报，不拉数。短剧周表：
+
+```bash
+node cli.mjs export drama-weekly
+```
+
+服务每个小时会看一眼：上海时间的今天如果还没有备份，就在 `backups/` 写一份。默认留 14 份，配置项 `backupKeep` 或环境变量 `XM_BACKUP_KEEP` 可以改。也可以随时手动备一份：
+
+```bash
+node cli.mjs backup
+node cli.mjs restore backups/monitor-2026-11-30T090000.db
+```
+
+恢复之前要先 `node cli.mjs stop`。恢复会换掉 `monitor.db`，并清掉旁边的 wal 文件。
+
+历史快照只导入一次。先看会写进多少，再真正写入。同一个 `handle + 数据时间` 或同一个 `post_id + 数据时间` 会跳过。再跑一次不会多出行。缺回复字段的帖记成 `legacy`，不计入发帖数。来源是「历史导入」，数据时间用快照原来的 `as_of`。封禁沿用第②步：同一号连续两次封禁信号标成已封禁。不在名单里的号不会被自动加进去，包括已经封禁的号。
+
+```bash
+node cli.mjs ingest-legacy --dry-run 快照.json 短剧周数据.xlsx 短剧周数据.csv
+node cli.mjs ingest-legacy 快照.json 短剧周数据.xlsx 短剧周数据.csv
+```
+
+这些真实快照不要提交进仓库。
+
 ## 测试
 
 ```bash
@@ -243,7 +281,7 @@ x-matrix-monitor/
   tests/
 ```
 
-后面的步骤不在这次：备用 CLI、历史导入。矩阵快照 JSON 的格式已经看过，这一步不导入。自动选档已经会补拉当天漏掉的矩阵档，外部工具仍要按计划文件去读公开数据。
+后面的步骤不在这次：备用 CLI。自动选档已经会补拉当天漏掉的矩阵档，外部工具仍要按计划文件去读公开数据。
 
 ## 复制了哪些麦田组件
 
