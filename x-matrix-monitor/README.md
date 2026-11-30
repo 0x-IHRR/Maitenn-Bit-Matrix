@@ -132,6 +132,40 @@ XM_DATA_DIR=/var/lib/x-matrix-monitor-data node cli.mjs stop
 
 顶栏的灯是「数据源 A / B / C」，不是麦田原来的比特接口灯。
 
+## 第②步：计划文件和原始响应
+
+程序不调用 X。外部工具读计划文件，把每次公开读取的原始 JSON 存下来，再交给 `ingest`。
+
+```bash
+node cli.mjs plan --list matrix --day-left 900
+node cli.mjs ingest <计划里的 run_id>
+```
+
+`--list` 可以是 `matrix` 或 `benchmark`。不写时，只在上海时间 09:30、10:00、21:30 之后的 45 分钟里生成本轮该跑的那一份。`--day-left` 和 `--minute-left` 也可以写在数据目录的 `quota.json`。`day_left - 预计调用 < 100` 时动作为 `skip`，调用列表是空的。分钟额度不够时动作是 `wait`。
+
+计划文件在 `<数据目录>/plans/<run_id>.json`，并复制为 `plans/latest.json`。格式 `x-plan/v1`：
+
+- `action`：`run`、`wait` 或 `skip`
+- `calls[]`：按顺序执行。`call` 是 `get_users_by_usernames`、`get_users_posts` 或 `get_posts_by_ids`
+- `calls[].save_as`：这一次响应的文件名
+- `calls[].args`：用户名、`exclude: ["retweets"]`、`since_id` 或 `start_time`（第一次往前 8 天）、`max_results: 25`、`max_pages: 4`。还没有 `user_id` 时，帖子调用的 `id` 为空，`id_from` 指向上一次用户查询
+- `skipped_accounts`：格式不是 `^[A-Za-z0-9_]{1,15}$` 的 handle，不会出现在任何 `usernames` 里
+- `limits.interval_seconds` 是 3。封禁、查无此人、受保护、已标记失效的号只出现在用户查询里，不再拉帖
+
+原始响应写到 `<数据目录>/raw/<run_id>/`。内容就是公开接口的 JSON：用户响应用 `data[]` / `errors[]`，帖子响应用 `data[]`、`public_metrics`、`referenced_tweets`、`conversation_id`、`in_reply_to_user_id`。第一页用 `save_as`，后面的页写成 `02-2.json`、`02-3.json`、`02-4.json`。不要把密钥写进这些文件。
+
+`ingest` 把它们收成 `x-feed/v1`（在 `feeds/<run_id>.json`），只把原创、引用和自我回复串写入 `posts`。回复评论者记在 `dropped.reply_to_commenters`。纯转发丢掉。一个号失败不会让整批停掉。
+
+矩阵页读的是这些已经入库的快照。要看夹具数据：
+
+```bash
+export XM_DATA_DIR=/tmp/xm-demo
+node cli.mjs load-demo
+node cli.mjs ensure-server --no-tunnel
+```
+
+然后用 `access.key` 打开 `http://127.0.0.1:8791/?key=密钥`。夹具里的粉丝和帖子不是现场拉到的。
+
 ## 测试
 
 ```bash

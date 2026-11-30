@@ -58,7 +58,7 @@ export function assertSafeDataDir(dataDir, appRoot = APP_ROOT) {
 export function ensureLayout(dataDir) {
   fs.mkdirSync(dataDir, { recursive: true });
   fs.chmodSync(dataDir, 0o700);
-  for (const name of ['raw', 'inbox-b', 'backups']) {
+  for (const name of ['raw', 'inbox-b', 'backups', 'plans', 'feeds']) {
     const dir = path.join(dataDir, name);
     fs.mkdirSync(dir, { recursive: true });
     fs.chmodSync(dir, 0o700);

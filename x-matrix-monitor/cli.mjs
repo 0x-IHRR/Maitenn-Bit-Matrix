@@ -7,6 +7,10 @@ import { assertSafeDataDir, ensureLayout, resolveConfig } from './lib/config.mjs
 import { ensureAccessKey } from './lib/auth.mjs';
 import { fetchAuthed } from './lib/client.mjs';
 import { parseQuickTunnelUrl, quickTunnelArgs, readTunnel, writeTunnelFiles } from './lib/tunnel.mjs';
+import { openDatabase } from './lib/db.mjs';
+import { buildPlan, readPlan, recordSkip, writePlan } from './lib/plan.mjs';
+import { ingestRun } from './lib/ingest.mjs';
+import { loadDemo } from './lib/demo.mjs';
 
 function commandOf(pid) {
   try { return fs.readFileSync(`/proc/${pid}/cmdline`).toString('utf8').replaceAll('\0', ' '); }
@@ -181,14 +185,103 @@ export function stopServer(dataDir) {
   console.log(serverStopped || tunnelStopped ? '已发送停止信号。' : '没有在跑的服务或隧道。');
 }
 
+function parseArgs(argv) {
+  const flags = {};
+  const position = [];
+  for (let index = 0; index < argv.length; index += 1) {
+    const token = argv[index];
+    if (!token.startsWith('--')) { position.push(token); continue; }
+    const key = token.slice(2);
+    const next = argv[index + 1];
+    if (next === undefined || next.startsWith('--')) flags[key] = true;
+    else { flags[key] = next; index += 1; }
+  }
+  return { flags, position };
+}
+
+function quotaNumber(value) {
+  if (value == null || value === true) return null;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
+}
+
+function readQuota(dataDir) {
+  try { return JSON.parse(fs.readFileSync(path.join(dataDir, 'quota.json'), 'utf8')); }
+  catch { return {}; }
+}
+
+function openConfigured(flags) {
+  const cfg = resolveConfig({ dataDir: flags['data-dir'] });
+  assertSafeDataDir(cfg.dataDir, cfg.appRoot);
+  ensureLayout(cfg.dataDir);
+  return { cfg, db: openDatabase(path.join(cfg.dataDir, 'monitor.db')) };
+}
+
+export function runPlan(flags = {}) {
+  const { cfg, db } = openConfigured(flags);
+  try {
+    const saved = readQuota(cfg.dataDir);
+    const now = flags.at ? new Date(flags.at) : new Date();
+    const plan = buildPlan({
+      db,
+      now,
+      list: flags.list || null,
+      dayLeft: quotaNumber(flags['day-left'] ?? saved.day_left),
+      minuteLeft: quotaNumber(flags['minute-left'] ?? saved.minute_left),
+      force: flags.force === true,
+    });
+    const file = writePlan(cfg.dataDir, plan);
+    recordSkip(db, plan);
+    console.log(`计划：${file}`);
+    console.log(`动作：${plan.action}${plan.reason ? `（${plan.reason}）` : ''}`);
+    console.log(`预计调用：${plan.quota.estimated_calls}，实际列出：${plan.calls.length}`);
+    if (plan.skipped_accounts?.length) console.log(`请求前跳过：${plan.skipped_accounts.map(item => `${item.handle} ${item.code}`).join('，')}`);
+    return plan;
+  } finally { db.close(); }
+}
+
+export function runIngest(runId, flags = {}) {
+  if (!runId) throw new Error('用法：node cli.mjs ingest <run_id>');
+  const { cfg, db } = openConfigured(flags);
+  try {
+    const plan = readPlan(cfg.dataDir, runId);
+    const result = ingestRun({ db, dataDir: cfg.dataDir, runId, plan, rawDir: flags.raw || path.join(cfg.dataDir, 'raw', runId) });
+    console.log(`入库：${result.runId} ${result.status}`);
+    if (result.dropped) console.log(`丢弃：回复别人 ${result.dropped.reply_to_others}，回复评论者 ${result.dropped.reply_to_commenters}，转发 ${result.dropped.retweet}`);
+    console.log(`保留帖：${result.postsKept ?? 0}`);
+    return result;
+  } finally { db.close(); }
+}
+
+export function runDemo(flags = {}) {
+  const cfg = resolveConfig({ dataDir: flags['data-dir'] });
+  assertSafeDataDir(cfg.dataDir, cfg.appRoot);
+  ensureLayout(cfg.dataDir);
+  const loaded = loadDemo(cfg.dataDir, flags.at ? new Date(flags.at) : new Date());
+  console.log(`夹具已入库：${loaded.result.runId}，保留帖 ${loaded.result.postsKept}`);
+  return loaded;
+}
+
 const isMain = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
 if (isMain) {
-  const [command] = process.argv.slice(2);
-  const tunnel = !process.argv.includes('--no-tunnel');
-  if (command === 'ensure-server') await ensureServer({ tunnel });
-  else if (command === 'stop') stopServer();
-  else {
-    console.error('用法：node cli.mjs ensure-server [--no-tunnel] | node cli.mjs stop');
-    process.exitCode = 2;
+  const { flags, position } = parseArgs(process.argv.slice(2));
+  const [command, arg] = position;
+  const tunnel = !flags['no-tunnel'];
+  try {
+    if (command === 'ensure-server') await ensureServer({ tunnel });
+    else if (command === 'stop') stopServer();
+    else if (command === 'plan') runPlan(flags);
+    else if (command === 'ingest') runIngest(arg, flags);
+    else if (command === 'load-demo') runDemo(flags);
+    else {
+      console.error('用法：node cli.mjs plan [--list matrix|benchmark] [--day-left N] [--minute-left N] [--at ISO] [--force]');
+      console.error('      node cli.mjs ingest <run_id>');
+      console.error('      node cli.mjs load-demo');
+      console.error('      node cli.mjs ensure-server [--no-tunnel] | node cli.mjs stop');
+      process.exitCode = 2;
+    }
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 1;
   }
 }

@@ -132,7 +132,15 @@ export function openDatabase(file) {
   db.exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;');
   if (file !== ':memory:') db.exec('PRAGMA journal_mode=WAL;');
   db.exec(SCHEMA);
+  migrate(db);
   return db;
+}
+
+export function migrate(db) {
+  addColumn(db, 'watchlist', 'newest_id', 'TEXT');
+  addColumn(db, 'watchlist', 'backfill_until_id', 'TEXT');
+  addColumn(db, 'watchlist', 'status_detail', 'TEXT');
+  addColumn(db, 'runs', 'slot', 'TEXT');
 }
 
 export function transaction(db, fn) {

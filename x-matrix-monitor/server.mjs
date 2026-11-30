@@ -8,6 +8,8 @@ import { openDatabase } from './lib/db.mjs';
 import { COOKIE_NAME, cookieHeader, ensureAccessKey, keyEqual, readCookie } from './lib/auth.mjs';
 import { requestAllowed } from './lib/guard.mjs';
 import { readTunnel } from './lib/tunnel.mjs';
+import { loadMatrix } from './lib/matrix-query.mjs';
+import { healthIssues } from './lib/review.mjs';
 
 const SECURITY = {
   'x-robots-tag': 'noindex, nofollow',
@@ -55,23 +57,32 @@ function send(res, code, body, type = 'application/json; charset=utf-8', extra =
   res.end(payload);
 }
 
-function statusBody(dataDir) {
+function statusBody(dataDir, db) {
   const tunnel = readTunnel(dataDir);
+  const now = new Date();
+  const matrix = loadMatrix(db, now);
+  const listed = db.prepare('SELECT handle, status, enabled, last_ok_at FROM watchlist').all();
+  const issues = healthIssues({
+    accounts: listed.map(account => ({ identity: account.handle, status: account.status, enabled: account.enabled !== 0, lastSuccess: account.last_ok_at })),
+    now: now.getTime(),
+  });
+  const fresh = matrix.some(row => row.source === 'A' && !row.stale);
+  const cached = matrix.some(row => row.stale);
   return {
     name: 'X 矩阵数据监控',
-    empty: true,
-    now: new Date().toISOString(),
+    empty: matrix.length === 0,
+    now: now.toISOString(),
     sources: {
-      A: { state: 'warn', label: '数据源 A 未运行' },
+      A: fresh ? { state: 'ok', label: '数据源 A 公开接口' } : { state: 'warn', label: '数据源 A 未运行' },
       B: { state: 'warn', label: '数据源 B 未启用' },
-      C: { state: 'warn', label: '数据源 C 无缓存' },
+      C: cached ? { state: 'warn', label: '数据源 C 有缓存' } : { state: 'warn', label: '数据源 C 无缓存' },
     },
     tunnel: { base: tunnel.base, at: tunnel.at },
     unavailable: ['主页访问', '链接点击'],
-    runs: [],
-    watchlist: [],
-    matrix: [],
-    health: { issues: [] },
+    runs: db.prepare('SELECT run_id, source, status, started_at, posts_kept, accounts_ok, accounts_failed FROM runs ORDER BY started_at DESC LIMIT 8').all(),
+    watchlist: listed.map(account => ({ handle: account.handle, status: account.status })),
+    matrix,
+    health: { issues },
   };
 }
 
@@ -90,7 +101,7 @@ function manifest() {
   };
 }
 
-export function createHandler({ appRoot, dataDir, key }) {
+export function createHandler({ appRoot, dataDir, key, db }) {
   return function handle(req, res) {
     req.resume();
     const port = req.socket.localPort;
@@ -114,7 +125,7 @@ export function createHandler({ appRoot, dataDir, key }) {
     }
     if (req.method !== 'GET') return send(res, 405, { error: '这一步没有写操作' });
     if (url.pathname === '/api/health') return send(res, 200, { ok: true, product: 'x-matrix-monitor', empty: true });
-    if (url.pathname === '/api/status') return send(res, 200, statusBody(dataDir));
+    if (url.pathname === '/api/status') return send(res, 200, statusBody(dataDir, db));
     if (url.pathname === '/manifest.webmanifest') return send(res, 200, manifest(), 'application/manifest+json');
     const file = STATIC_FILES[url.pathname];
     if (file) {
@@ -134,7 +145,7 @@ export async function startServer(options = {}) {
   ensureLayout(cfg.dataDir);
   const key = ensureAccessKey(cfg.dataDir);
   const db = openDatabase(path.join(cfg.dataDir, 'monitor.db'));
-  const handler = createHandler({ appRoot: cfg.appRoot, dataDir: cfg.dataDir, key });
+  const handler = createHandler({ appRoot: cfg.appRoot, dataDir: cfg.dataDir, key, db });
   const server = http.createServer((req, res) => {
     try { handler(req, res); }
     catch (error) {

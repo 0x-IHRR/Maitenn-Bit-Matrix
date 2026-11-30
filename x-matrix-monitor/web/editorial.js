@@ -28,7 +28,7 @@
   function matrix(O) {
     const rows = O.matrix || [];
     if (!rows.length) {
-      return `<div class="h1">矩阵</div><p class="lead">账号对照只读已有快照。这一步还没有名单，也不会去拉公开数据。</p>
+      return `<div class="h1">矩阵</div><p class="lead">账号对照只读已经入库的公开快照。</p>
         <div class="panel"><div class="site-off empty" style="height:36vh">还没有观察账号。粉丝、发帖和浏览都空着，不会用 0 填上。</div></div>`;
     }
     const body = rows.map(row => `<tr><td><b>@${esc(row.identity)}</b>${row.displayName ? `<div class="fine">${esc(row.displayName)}</div>` : ''}</td><td>${esc(row.group) || '<span style="color:var(--t3)">未分组</span>'}</td><td>${row.note ? esc(row.note) : '<span style="color:var(--t3)">未填写</span>'}</td><td class="n">${num(row.followers)}</td><td class="n">${delta(row.growth7)}</td><td class="n">${num(row.posts7)}</td><td class="n">${num(row.impressions7)}</td><td class="n">${num(row.engagementRate, row.engagementRate == null ? '' : '%')}</td><td>${sourceChip(row.source, row.stale)}</td><td>${stamp(row.dataTime || row.lastSuccess)}</td><td>${row.gap ? esc(row.gap) : '<span style="color:var(--t3)">–</span>'}</td></tr>`).join('');
