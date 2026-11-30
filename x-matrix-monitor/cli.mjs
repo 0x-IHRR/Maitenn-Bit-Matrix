@@ -11,6 +11,7 @@ import { openDatabase } from './lib/db.mjs';
 import { buildPlan, readPlan, recordSkip, writePlan } from './lib/plan.mjs';
 import { ingestRun } from './lib/ingest.mjs';
 import { loadDemo } from './lib/demo.mjs';
+import { importSeed, seedIfNew, syncWatchlist } from './lib/watchlist.mjs';
 
 function commandOf(pid) {
   try { return fs.readFileSync(`/proc/${pid}/cmdline`).toString('utf8').replaceAll('\0', ' '); }
@@ -214,7 +215,12 @@ function openConfigured(flags) {
   const cfg = resolveConfig({ dataDir: flags['data-dir'] });
   assertSafeDataDir(cfg.dataDir, cfg.appRoot);
   ensureLayout(cfg.dataDir);
-  return { cfg, db: openDatabase(path.join(cfg.dataDir, 'monitor.db')) };
+  const dbPath = path.join(cfg.dataDir, 'monitor.db');
+  const existed = fs.existsSync(dbPath);
+  const db = openDatabase(dbPath);
+  if (flags['no-seed'] !== true) seedIfNew(db, cfg.dataDir, existed);
+  try { syncWatchlist(db, cfg.dataDir); } catch { /* 名单文件下一轮再对齐 */ }
+  return { cfg, db };
 }
 
 export function runPlan(flags = {}) {
@@ -273,10 +279,18 @@ if (isMain) {
     else if (command === 'plan') runPlan(flags);
     else if (command === 'ingest') runIngest(arg, flags);
     else if (command === 'load-demo') runDemo(flags);
+    else if (command === 'import-seed') {
+      const { db, cfg } = openConfigured({ ...flags, 'no-seed': true });
+      try {
+        const rows = importSeed(db, cfg.dataDir);
+        console.log(`预置名单已写入，表里现在有 ${rows.length} 行。已有的账号不会覆盖。`);
+      } finally { db.close(); }
+    }
     else {
       console.error('用法：node cli.mjs plan [--list matrix|benchmark] [--day-left N] [--minute-left N] [--at ISO] [--force]');
       console.error('      node cli.mjs ingest <run_id>');
       console.error('      node cli.mjs load-demo');
+      console.error('      node cli.mjs import-seed');
       console.error('      node cli.mjs ensure-server [--no-tunnel] | node cli.mjs stop');
       process.exitCode = 2;
     }

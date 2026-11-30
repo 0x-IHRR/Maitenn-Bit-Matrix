@@ -166,6 +166,16 @@ node cli.mjs ensure-server --no-tunnel
 
 然后用 `access.key` 打开 `http://127.0.0.1:8791/?key=密钥`。夹具里的粉丝和帖子不是现场拉到的。
 
+## 第③步：名单
+
+矩阵号和对标号在同一张 `watchlist` 表里。页面可以添加、停用和移出。移出要再确认一次，历史不删，只标成已移出。
+
+数据库是唯一记录。`<数据目录>/watchlist.csv` 的列是 `handle,list,group,display_name,enabled,note`。页面一改就重新导出（先写临时文件再改名）。`plan` 和页面服务每 60 秒会看 CSV 的哈希：只有文件变了，就导回表里，`updated_by=csv`。文件和表都变了，以表为准，另一份存成 `watchlist.conflict-<时间>.csv`，系统页会提示。
+
+新库第一次打开时，会从 `seeds/watchlist.csv` 写入预置号。也可以随时执行 `node cli.mjs import-seed`，已经在表里的不会覆盖。代码按文件里的行导入，不把账号个数写死。
+
+计划文件里的 `schedule` 是上海时间：矩阵 `09:30` 和 `21:30`，对标 `10:00`。不带 `--list` 时，只在这几个钟点之后的 45 分钟内生成本轮计划。查无此人且已经有编号的号，计划里会多一次 `get_users_by_id`；查到新名字就改 handle、重写 CSV，并在数据提醒里说明。
+
 ## 测试
 
 ```bash

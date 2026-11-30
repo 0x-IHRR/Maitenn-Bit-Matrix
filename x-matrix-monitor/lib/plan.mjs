@@ -17,11 +17,22 @@ export const LIMITS = {
 
 const TWEET_FIELDS = ['created_at', 'public_metrics', 'referenced_tweets', 'conversation_id', 'in_reply_to_user_id', 'author_id'];
 const USER_FIELDS = ['public_metrics', 'protected'];
-const SKIP_POSTS = new Set(['suspended', 'dead', 'protected', 'invalid_handle', 'not_found']);
+const SKIP_POSTS = new Set(['suspended', 'dead', 'protected', 'invalid_handle', 'not_found', 'removed']);
+
+export const SCHEDULE = {
+  timezone: 'Asia/Shanghai',
+  matrix: ['09:30', '21:30'],
+  benchmark: ['10:00'],
+};
 
 export function runStamp(now, list) {
   const stamp = now.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
   return `${stamp}-${list}`;
+}
+
+function minutesOf(label) {
+  const [hour, minute] = label.split(':').map(Number);
+  return hour * 60 + minute;
 }
 
 export function activeSlot(now) {
@@ -29,10 +40,9 @@ export function activeSlot(now) {
   const pick = (type) => Number(parts.find(item => item.type === type).value);
   const mins = pick('hour') * 60 + pick('minute');
   const slots = [
-    { list: 'matrix', label: '09:30', start: 9 * 60 + 30 },
-    { list: 'benchmark', label: '10:00', start: 10 * 60 },
-    { list: 'matrix', label: '21:30', start: 21 * 60 + 30 },
-  ];
+    ...SCHEDULE.matrix.map(label => ({ list: 'matrix', label, start: minutesOf(label) })),
+    ...SCHEDULE.benchmark.map(label => ({ list: 'benchmark', label, start: minutesOf(label) })),
+  ].sort((a, b) => a.start - b.start);
   let chosen = null;
   for (const slot of slots) if (mins >= slot.start && mins < slot.start + 45) chosen = slot;
   if (!chosen) return null;
@@ -102,6 +112,7 @@ export function buildPlan({ db, now = new Date(), list, dayLeft = null, minuteLe
       max_pages: LIMITS.maxPages,
       page_size: LIMITS.pageSize,
     },
+    schedule: SCHEDULE,
     quota: { day_left: dayLeft, minute_left: minuteLeft, estimated_calls: 0 },
     accounts: [],
     skipped_accounts: [],
@@ -127,7 +138,8 @@ export function buildPlan({ db, now = new Date(), list, dayLeft = null, minuteLe
   const refresh = refreshPosts(db, usable.filter(row => row.posts !== 'skip').map(row => row.handle), now);
   const refreshByHandle = new Map();
   for (const post of refresh) refreshByHandle.set(post.handle, (refreshByHandle.get(post.handle) || 0) + 1);
-  const estimated = estimateCalls(usable.map(row => ({ ...row, refreshCount: refreshByHandle.get(row.handle) || 0 })));
+  const lookupCount = usable.filter(row => row.status === 'not_found' && row.user_id).length;
+  const estimated = estimateCalls(usable.map(row => ({ ...row, refreshCount: refreshByHandle.get(row.handle) || 0 }))) + (lookupCount ? Math.ceil(lookupCount / LIMITS.pageSize) : 0);
   base.quota.estimated_calls = estimated;
   base.skipped_accounts = skipped;
   base.accounts = usable.map(row => ({
@@ -183,6 +195,10 @@ export function buildPlan({ db, now = new Date(), list, dayLeft = null, minuteLe
   }
   for (const ids of chunks(refresh.map(row => row.post_id), LIMITS.pageSize)) {
     push('get_posts_by_ids', { ids, tweet_fields: TWEET_FIELDS });
+  }
+  const renameIds = usable.filter(row => row.status === 'not_found' && row.user_id).map(row => String(row.user_id));
+  for (const ids of chunks(renameIds, LIMITS.pageSize)) {
+    push('get_users_by_id', { ids, user_fields: USER_FIELDS }, { purpose: 'rename' });
   }
   return {
     ...base,

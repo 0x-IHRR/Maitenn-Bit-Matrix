@@ -1,11 +1,12 @@
 // 读入原始 JSON，转成 x-feed/v1，清洗后写入 L0 / L1。一个账号失败不影响其他账号。
 import fs from 'node:fs';
 import path from 'node:path';
-import { matchUsers, normalizePostPage, transportFailed } from '../adapters/a-xtools.mjs';
+import { matchUsers, normalizePostPage, normalizeUsers, transportFailed } from '../adapters/a-xtools.mjs';
 import { buildXFeed, classifyAll, emptyDropped, postUrl } from './clean.mjs';
 import { transaction } from './db.mjs';
 import { maxSnowflake, minSnowflake } from './ids.mjs';
 import { readPlan } from './plan.mjs';
+import { addNotice, exportCsv, renameHandle } from './watchlist.mjs';
 
 function pageNames(saveAs, maxPages) {
   const stem = String(saveAs).replace(/\.json$/, '');
@@ -104,6 +105,7 @@ export function ingestRun({ db, dataDir, runId, rawDir, plan, fetchedAt } = {}) 
   const rawRows = [];
   const userResults = new Map();
   const postBuckets = new Map();
+  const idLookups = [];
 
   for (const skipped of resolved.skipped_accounts || []) {
     if (skipped.code === 'invalid_handle') {
@@ -131,6 +133,8 @@ export function ingestRun({ db, dataDir, runId, rawDir, plan, fetchedAt } = {}) 
     }
     if (call.call === 'get_users_by_usernames') {
       for (const account of matchUsers(call.args.usernames || [], pages[0].body)) userResults.set(account.handle.toLowerCase(), account);
+    } else if (call.call === 'get_users_by_id') {
+      idLookups.push({ ids: (call.args?.ids || []).map(String), body: pages[0].body });
     } else if (call.call === 'get_users_posts' || call.call === 'get_posts_by_ids') {
       const bucket = { tweets: [], included: [], truncated: false, handle: call.handle || null };
       pages.forEach((page, index) => {
@@ -142,6 +146,24 @@ export function ingestRun({ db, dataDir, runId, rawDir, plan, fetchedAt } = {}) 
       });
       const key = call.handle ? call.handle.toLowerCase() : `ids:${call.seq}`;
       postBuckets.set(key, bucket);
+    }
+  }
+
+  const renames = [];
+  for (const lookup of idLookups) {
+    const parsed = normalizeUsers(lookup.body);
+    const foundIds = new Set(parsed.accounts.map(account => account.user_id));
+    for (const account of parsed.accounts) {
+      const row = db.prepare('SELECT * FROM watchlist WHERE user_id=?').get(account.user_id);
+      if (!row) continue;
+      if (row.handle.toLowerCase() !== account.handle.toLowerCase()) renames.push({ from: row.handle, to: account.handle });
+      else userResults.set(row.handle.toLowerCase(), { ...account, status: account.protected ? 'protected' : 'ok' });
+    }
+    for (const id of lookup.ids) {
+      if (foundIds.has(id)) continue;
+      const row = db.prepare('SELECT * FROM watchlist WHERE user_id=?').get(id);
+      if (!row) continue;
+      userResults.set(row.handle.toLowerCase(), { handle: row.handle, user_id: id, status: 'not_found', error: '按编号也查不到', protected: false, followers: null, following: null, tweet_count: null });
     }
   }
 
@@ -262,7 +284,12 @@ export function ingestRun({ db, dataDir, runId, rawDir, plan, fetchedAt } = {}) 
     errors,
   });
 
+  const appliedRenames = [];
   transaction(db, () => {
+    for (const rename of renames) {
+      const applied = renameHandle(db, rename.from, rename.to, fetched);
+      if (applied.ok && !applied.same) appliedRenames.push(applied);
+    }
     db.prepare('DELETE FROM raw_pulls WHERE run_id=?').run(resolved.run_id);
     db.prepare('DELETE FROM account_snapshots WHERE run_id=?').run(resolved.run_id);
     db.prepare('DELETE FROM post_snapshots WHERE run_id=?').run(resolved.run_id);
@@ -295,6 +322,10 @@ export function ingestRun({ db, dataDir, runId, rawDir, plan, fetchedAt } = {}) 
     );
   });
 
+  if (dataDir && appliedRenames.length) {
+    exportCsv(db, dataDir);
+    for (const rename of appliedRenames) addNotice(dataDir, { level: 'warn', code: 'renamed', text: `@${rename.from} 已改名为 @${rename.to}` });
+  }
   if (dataDir) {
     const feedDir = path.join(dataDir, 'feeds');
     fs.mkdirSync(feedDir, { recursive: true });

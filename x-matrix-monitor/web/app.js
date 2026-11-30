@@ -18,10 +18,56 @@ function vTraffic() {
       <div class="site-off empty" style="height:24vh">还没有复盘。生成留到后面的步骤，现在不会拉数。</div>
     </div>`;
 }
+function watchChip(row) {
+  const table = {
+    ok: ['published', '✓', '正常'],
+    pending: ['idle', '?', '待核验'],
+    renamed: ['scheduled', '↻', '已改名'],
+    not_found: ['failed', '✕', '查无此号'],
+    suspended: ['failed', '✕', '已封禁'],
+    dead: ['failed', '!', '已失效'],
+    protected: ['awaiting_user', '!', '仅粉丝'],
+    invalid_handle: ['failed', '!', '格式不对'],
+    posts_error: ['awaiting_user', '!', '帖子未更新'],
+    removed: ['off', '–', '已移出'],
+  };
+  const [cls, mark, label] = table[row.status] || ['idle', '?', row.status || '待核验'];
+  return `<span class="st-chip ${cls}"><i>${mark}</i>${label}</span>`;
+}
 function vWatchlist() {
-  return `<div class="h1">名单</div><p class="lead">增删留到下一步。现在没有账号，页面也不会把 handle 提交到任何地方。</p>
-    <div class="panel"><div class="tw"><table><thead><tr><th>账号</th><th>名单</th><th>分组</th><th>中文名</th><th>启用</th><th>备注</th></tr></thead>
-      <tbody><tr><td colspan="6"><div class="site-off empty" style="height:28vh">还没有观察账号。</div></td></tr></tbody></table></div></div>`;
+  const rows = S.watchlist || [];
+  const active = rows.filter(row => row.enabled && row.status !== 'removed').length;
+  const body = rows.map(row => `<tr>
+      <td><b>@${esc(row.handle)}</b></td>
+      <td>${row.list === 'benchmark' ? '对标' : '矩阵'}</td>
+      <td>${esc(row.group) || '–'}</td>
+      <td>${esc(row.display_name) || '–'}</td>
+      <td><label class="swrow"><input class="switch" type="checkbox" data-enable="${esc(row.handle)}" ${row.enabled ? 'checked' : ''} ${row.status === 'removed' ? 'disabled' : ''}><span>${row.enabled ? '启用' : '停用'}</span></label></td>
+      <td>${esc(row.note) || '–'}</td>
+      <td>${watchChip(row)}</td>
+      <td>${row.status === 'removed' ? '' : `<button class="btn" type="button" data-remove="${esc(row.handle)}">移出</button>`}</td>
+    </tr>`).join('') || '<tr><td colspan="8"><div class="site-off empty" style="height:24vh">还没有观察账号。</div></td></tr>';
+  return `<div class="h1">名单</div><p class="lead">矩阵号和对标号在同一张表里。数据库是唯一记录，改完会写回 CSV。</p>
+    ${sec('观察名单', `${active} 个在用 · 矩阵每天 09:30 和 21:30，对标每天 10:00，上海时间`)}
+    <div class="panel"><div class="tw"><table><thead><tr><th>账号</th><th>名单</th><th>分组</th><th>中文名</th><th>启用</th><th>备注</th><th>状态</th><th></th></tr></thead><tbody>${body}</tbody></table></div></div>
+    ${sec('添加')}
+    <div class="panel">
+      <div class="grid2">
+        <div><label class="lab" for="wl-handle">账号</label><input class="inp" id="wl-handle" placeholder="不带 @"></div>
+        <div><label class="lab" for="wl-list">名单</label><input class="inp" id="wl-list" value="matrix" placeholder="matrix 或 benchmark"></div>
+        <div><label class="lab" for="wl-group">分组</label><input class="inp" id="wl-group" placeholder="真人、短剧、对标-…"></div>
+        <div><label class="lab" for="wl-name">中文名</label><input class="inp" id="wl-name"></div>
+        <div><label class="lab" for="wl-note">备注</label><input class="inp" id="wl-note"></div>
+      </div>
+      <div class="btns"><button class="btn pri" type="button" id="wl-add">添加</button></div>
+      <p class="fine">对标号最多 120 个。新号先标成待核验，这一页不会去核对。移出只改标记，历史还在。</p>
+    </div>`;
+}
+async function postWatch(payload) {
+  const response = await fetch('/api/watchlist', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(body.error || '没成功');
+  return body;
 }
 function vSystem() {
   const tunnel = S.tunnel || {};
@@ -68,10 +114,35 @@ async function load() {
     if (!S) $('#app').innerHTML = `<div class="empty" style="height:60vh">连不上本服务（${esc(error.message)}）</div>`;
   }
 }
-document.addEventListener('click', (event) => {
+document.addEventListener('click', async (event) => {
   const tab = event.target.closest('.ctabs .ct');
-  if (!tab || !tab.parentElement) return;
-  for (const item of tab.parentElement.querySelectorAll('.ct')) item.classList.toggle('on', item === tab);
+  if (tab?.parentElement) {
+    for (const item of tab.parentElement.querySelectorAll('.ct')) item.classList.toggle('on', item === tab);
+    return;
+  }
+  if (event.target.id === 'wl-add') {
+    event.target.disabled = true;
+    try {
+      await postWatch({ action: 'add', handle: $('#wl-handle').value, list: $('#wl-list').value, group: $('#wl-group').value, display_name: $('#wl-name').value, note: $('#wl-note').value });
+      toast('已添加');
+      await load();
+    } catch (error) { toast(error.message); }
+    finally { if (event.target.isConnected) event.target.disabled = false; }
+    return;
+  }
+  const remove = event.target.closest('[data-remove]');
+  if (remove) {
+    if (!confirm(`把 @${remove.dataset.remove} 移出名单？历史还在，只是标成已移出。`)) return;
+    try { await postWatch({ action: 'remove', handle: remove.dataset.remove, confirm: true }); toast('已移出'); await load(); }
+    catch (error) { toast(error.message); }
+  }
+});
+document.addEventListener('change', async (event) => {
+  const input = event.target;
+  if (!input.matches?.('[data-enable]')) return;
+  input.disabled = true;
+  try { await postWatch({ action: 'enable', handle: input.dataset.enable, enabled: input.checked }); await load(); }
+  catch (error) { toast(error.message); input.checked = !input.checked; input.disabled = false; }
 });
 addEventListener('hashchange', () => { if (S) { render(); scrollTo(0, 0); } });
 addEventListener('resize', () => after());

@@ -51,8 +51,10 @@ test('代码里没有发帖或互动调用', () => {
   assert.deepEqual(hits, []);
   const app = fs.readFileSync(path.join(root, 'web/app.js'), 'utf8');
   const page = fs.readFileSync(path.join(root, 'web/mt.js'), 'utf8');
-  assert.doesNotMatch(app, /method\s*:/);
   assert.doesNotMatch(page, /method\s*:/);
+  assert.doesNotMatch(app, /fetch\(\s*['"]https?:/);
+  assert.deepEqual(app.match(/method\s*:\s*['"][^'"]+['"]/g), ["method: 'POST'"]);
+  assert.match(app, /fetch\(\s*['"]\/api\/watchlist['"]/);
   const server = fs.readFileSync(path.join(root, 'server.mjs'), 'utf8');
   assert.doesNotMatch(server, /import[^;]*access\.mjs/);
   assert.equal(fs.existsSync(path.join(root, 'src/access.mjs')), true);

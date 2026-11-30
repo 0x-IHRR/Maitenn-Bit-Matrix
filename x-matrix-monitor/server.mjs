@@ -10,6 +10,7 @@ import { requestAllowed } from './lib/guard.mjs';
 import { readTunnel } from './lib/tunnel.mjs';
 import { loadMatrix } from './lib/matrix-query.mjs';
 import { healthIssues } from './lib/review.mjs';
+import { applyWatchAction, readNotices, seedIfNew, syncWatchlist } from './lib/watchlist.mjs';
 
 const SECURITY = {
   'x-robots-tag': 'noindex, nofollow',
@@ -61,11 +62,14 @@ function statusBody(dataDir, db) {
   const tunnel = readTunnel(dataDir);
   const now = new Date();
   const matrix = loadMatrix(db, now);
-  const listed = db.prepare('SELECT handle, status, enabled, last_ok_at FROM watchlist').all();
-  const issues = healthIssues({
-    accounts: listed.map(account => ({ identity: account.handle, status: account.status, enabled: account.enabled !== 0, lastSuccess: account.last_ok_at })),
-    now: now.getTime(),
-  });
+  const listed = db.prepare('SELECT handle, list, "group" AS group_name, display_name, enabled, note, status, status_detail, last_ok_at FROM watchlist ORDER BY list, handle').all();
+  const issues = [
+    ...healthIssues({
+      accounts: listed.map(account => ({ identity: account.handle, status: account.status, enabled: account.enabled !== 0, lastSuccess: account.last_ok_at })),
+      now: now.getTime(),
+    }),
+    ...readNotices(dataDir).map(notice => ({ level: notice.level || 'warn', code: notice.code, text: notice.text })),
+  ];
   const fresh = matrix.some(row => row.source === 'A' && !row.stale);
   const cached = matrix.some(row => row.stale);
   return {
@@ -80,7 +84,16 @@ function statusBody(dataDir, db) {
     tunnel: { base: tunnel.base, at: tunnel.at },
     unavailable: ['主页访问', '链接点击'],
     runs: db.prepare('SELECT run_id, source, status, started_at, posts_kept, accounts_ok, accounts_failed FROM runs ORDER BY started_at DESC LIMIT 8').all(),
-    watchlist: listed.map(account => ({ handle: account.handle, status: account.status })),
+    watchlist: listed.map(account => ({
+      handle: account.handle,
+      list: account.list,
+      group: account.group_name || '',
+      display_name: account.display_name || '',
+      enabled: account.enabled !== 0,
+      note: account.note || '',
+      status: account.status || 'pending',
+      detail: account.status_detail || '',
+    })),
     matrix,
     health: { issues },
   };
@@ -101,9 +114,23 @@ function manifest() {
   };
 }
 
+function readJson(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    req.on('data', (chunk) => {
+      chunks.push(chunk);
+      if (Buffer.concat(chunks).length > 20000) req.destroy();
+    });
+    req.on('end', () => {
+      try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')); }
+      catch { resolve(null); }
+    });
+    req.on('error', reject);
+  });
+}
+
 export function createHandler({ appRoot, dataDir, key, db }) {
-  return function handle(req, res) {
-    req.resume();
+  return async function handle(req, res) {
     const port = req.socket.localPort;
     const tunnel = readTunnel(dataDir);
     const allowed = requestAllowed(req, { port, tunnelHostname: tunnel.hostname });
@@ -123,7 +150,17 @@ export function createHandler({ appRoot, dataDir, key, db }) {
       if (url.pathname.startsWith('/api/')) return send(res, 401, { error: '需要访问口令' });
       return send(res, 401, REJECT_HTML, 'text/html; charset=utf-8');
     }
-    if (req.method !== 'GET') return send(res, 405, { error: '这一步没有写操作' });
+    if (req.method === 'POST' && url.pathname === '/api/watchlist') {
+      const body = await readJson(req);
+      if (!body) return send(res, 400, { error: '请求格式不对' });
+      try { return send(res, 200, applyWatchAction(db, dataDir, body)); }
+      catch (error) { return send(res, 400, { error: error.message }); }
+    }
+    if (req.method !== 'GET') {
+      req.resume();
+      return send(res, 405, { error: '没有这个写操作' });
+    }
+    req.resume();
     if (url.pathname === '/api/health') return send(res, 200, { ok: true, product: 'x-matrix-monitor', empty: true });
     if (url.pathname === '/api/status') return send(res, 200, statusBody(dataDir, db));
     if (url.pathname === '/manifest.webmanifest') return send(res, 200, manifest(), 'application/manifest+json');
@@ -144,14 +181,19 @@ export async function startServer(options = {}) {
   assertSafeDataDir(cfg.dataDir, cfg.appRoot);
   ensureLayout(cfg.dataDir);
   const key = ensureAccessKey(cfg.dataDir);
-  const db = openDatabase(path.join(cfg.dataDir, 'monitor.db'));
+  const dbPath = path.join(cfg.dataDir, 'monitor.db');
+  const existed = fs.existsSync(dbPath);
+  const db = openDatabase(dbPath);
+  if (options.seed) seedIfNew(db, cfg.dataDir, existed);
+  try { syncWatchlist(db, cfg.dataDir); } catch { /* 名单文件还没准备好时先跳过 */ }
+  const timer = setInterval(() => { try { syncWatchlist(db, cfg.dataDir); } catch { /* 下一分钟再试 */ } }, 60000);
+  timer.unref?.();
   const handler = createHandler({ appRoot: cfg.appRoot, dataDir: cfg.dataDir, key, db });
   const server = http.createServer((req, res) => {
-    try { handler(req, res); }
-    catch (error) {
+    Promise.resolve(handler(req, res)).catch((error) => {
       try { send(res, 500, { error: '服务内部出错' }); } catch { /* 连接已经结束 */ }
       console.error(error.message);
-    }
+    });
   });
   await new Promise((resolve, reject) => {
     server.once('error', reject);
@@ -162,6 +204,7 @@ export async function startServer(options = {}) {
   const pidFile = path.join(cfg.dataDir, 'server.pid');
   fs.writeFileSync(pidFile, `${process.pid}\n`, { mode: 0o600 });
   server.on('close', () => {
+    clearInterval(timer);
     try { if (fs.readFileSync(pidFile, 'utf8').trim() === String(process.pid)) fs.rmSync(pidFile, { force: true }); } catch { /* 已经清掉 */ }
     try { db.close(); } catch { /* 已经关闭 */ }
   });
@@ -171,7 +214,7 @@ export async function startServer(options = {}) {
 const isMain = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
 if (isMain) {
   try {
-    const started = await startServer();
+    const started = await startServer({ seed: true });
     console.log(`X 矩阵数据监控  http://${started.host}:${started.port}/`);
     console.log(`密钥文件  ${path.join(started.dataDir, 'access.key')}`);
     const shutdown = () => started.server.close(() => process.exit(0));
