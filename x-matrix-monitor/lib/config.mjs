@@ -28,6 +28,7 @@ export function resolveConfig({ dataDir, port, configPath } = {}) {
     host: '127.0.0.1',
     port: portNum,
     tunnelBin: String(tunnelBin),
+    dramaSheet: String(process.env.XM_DRAMA_SHEET || file.dramaSheet || ''),
   };
 }
 

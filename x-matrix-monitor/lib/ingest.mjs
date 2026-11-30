@@ -6,6 +6,7 @@ import { buildXFeed, classifyAll, emptyDropped, postUrl } from './clean.mjs';
 import { transaction } from './db.mjs';
 import { maxSnowflake, minSnowflake } from './ids.mjs';
 import { readPlan } from './plan.mjs';
+import { rebuildReports } from './reports.mjs';
 import { addNotice, exportCsv, renameHandle } from './watchlist.mjs';
 
 function pageNames(saveAs, maxPages) {
@@ -351,6 +352,7 @@ export function ingestRun({ db, dataDir, runId, rawDir, plan, fetchedAt } = {}) 
     }
     if (meta.quota) fs.writeFileSync(path.join(dataDir, 'quota.json'), `${JSON.stringify({ ...meta.quota, updated_at: finished }, null, 2)}\n`);
   }
+  rebuildReports(db, new Date(finished));
   return { runId: resolved.run_id, status: pending.length ? 'partial' : status, dropped, accountsOk, accountsFailed, postsSeen, postsKept, pending: pending.length, feed };
 }
 

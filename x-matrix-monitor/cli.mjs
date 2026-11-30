@@ -12,6 +12,8 @@ import { buildPlan, readPlan, recordSkip, writePlan } from './lib/plan.mjs';
 import { ingestRun } from './lib/ingest.mjs';
 import { loadDemo } from './lib/demo.mjs';
 import { loadPagesDemo } from './lib/pages-demo.mjs';
+import { loadReportsDemo } from './lib/reports-demo.mjs';
+import { exportDramaSheet } from './lib/drama-sheet.mjs';
 import { importSeed, seedIfNew, syncWatchlist } from './lib/watchlist.mjs';
 
 function commandOf(pid) {
@@ -287,6 +289,22 @@ if (isMain) {
       loadPagesDemo(cfg.dataDir, flags.at ? new Date(flags.at) : new Date());
       console.log('矩阵页、帖子明细和系统页的假数据已写入。');
     }
+    else if (command === 'load-reports-demo') {
+      const cfg = resolveConfig({ dataDir: flags['data-dir'] });
+      assertSafeDataDir(cfg.dataDir, cfg.appRoot);
+      ensureLayout(cfg.dataDir);
+      loadReportsDemo(cfg.dataDir, flags.at ? new Date(flags.at) : new Date());
+      console.log('日报、周报、月报的假数据已写入。');
+    }
+    else if (command === 'export' && arg === 'drama-weekly') {
+      const { cfg, db } = openConfigured(flags);
+      try {
+        const out = flags.out || cfg.dramaSheet || path.join(cfg.dataDir, '短剧周数据.xlsx');
+        const result = exportDramaSheet({ db, file: out, now: flags.at ? new Date(flags.at) : new Date() });
+        console.log(`短剧周表：${result.file}`);
+        console.log(`追加周报 ${result.added} 行，粉丝快照 ${result.snapshots} 行。`);
+      } finally { db.close(); }
+    }
     else if (command === 'import-seed') {
       const { db, cfg } = openConfigured({ ...flags, 'no-seed': true });
       try {
@@ -298,6 +316,8 @@ if (isMain) {
       console.error('用法：node cli.mjs plan [--list matrix|benchmark] [--day-left N] [--minute-left N] [--at ISO] [--force]');
       console.error('      node cli.mjs ingest <run_id>');
       console.error('      node cli.mjs load-demo');
+      console.error('      node cli.mjs load-reports-demo');
+      console.error('      node cli.mjs export drama-weekly [--out 路径]');
       console.error('      node cli.mjs import-seed');
       console.error('      node cli.mjs ensure-server [--no-tunnel] | node cli.mjs stop');
       process.exitCode = 2;

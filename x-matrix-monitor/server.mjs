@@ -9,6 +9,7 @@ import { COOKIE_NAME, cookieHeader, ensureAccessKey, keyEqual, readCookie } from
 import { requestAllowed } from './lib/guard.mjs';
 import { readTunnel } from './lib/tunnel.mjs';
 import { loadMatrix, loadPosts } from './lib/matrix-query.mjs';
+import { loadStoredReports, rebuildReports } from './lib/reports.mjs';
 import { LIMITS } from './lib/plan.mjs';
 import { shanghaiDate } from './lib/dates.mjs';
 import { healthIssues } from './lib/review.mjs';
@@ -107,8 +108,16 @@ function statusBody(dataDir, db) {
       detail: account.status_detail || '',
     })),
     matrix,
+    reports: reportsFor(db, now),
     health: { issues },
   };
+}
+
+function reportsFor(db, now) {
+  const stored = loadStoredReports(db, now);
+  if (stored.day && stored.week && stored.month) return stored;
+  rebuildReports(db, now);
+  return loadStoredReports(db, now);
 }
 
 function conflictFiles(dataDir) {
@@ -196,6 +205,11 @@ export function createHandler({ appRoot, dataDir, key, db }) {
     req.resume();
     if (url.pathname === '/api/health') return send(res, 200, { ok: true, product: 'x-matrix-monitor', empty: true });
     if (url.pathname === '/api/status') return send(res, 200, statusBody(dataDir, db));
+    if (url.pathname === '/api/reports') {
+      const now = new Date();
+      if (url.searchParams.get('rebuild') === '1') rebuildReports(db, now);
+      return send(res, 200, { reports: loadStoredReports(db, now) });
+    }
     if (url.pathname === '/manifest.webmanifest') return send(res, 200, manifest(), 'application/manifest+json');
     const file = STATIC_FILES[url.pathname];
     if (file) {

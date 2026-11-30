@@ -1,6 +1,7 @@
 // 页面框架沿用麦田的 render / load。四个视图在这一步都是空的，只读，不提交。
 let S = null;
 let after = () => {};
+let reportKind = 'day';
 const tile = (lab, val, sub = '') => `<div class="panel tile"><div class="lab">${lab}</div><div class="val">${val}</div><div class="dl">${sub}</div></div>`;
 const sec = (title, note = '') => `<div class="sec"><h2>${title}</h2><span class="note">${note}</span></div>`;
 
@@ -33,14 +34,47 @@ function vPosts(handle) {
     <div class="panel"><div class="tw"><table><thead><tr><th>账号</th><th>类型</th><th>正文</th><th>爆款</th><th class="n">浏览</th><th class="n">赞</th><th class="n">转</th><th class="n">评</th><th class="n">引用</th><th class="n">收藏</th><th>来源</th><th>数据时间</th></tr></thead><tbody>${body}</tbody></table></div>
     <p class="fine">爆款(>20万)：浏览超过 20 万。爆款(相对中位数)：至少达到该号 28 天中位数的 5 倍，并且不少于 5000。</p></div>`;
 }
+function reportName(kind) {
+  return { day: '日报', week: '周报', month: '月报' }[kind] || '日报';
+}
+function growthText(value) {
+  if (value === '无快照') return '无快照';
+  if (value == null) return '未获取';
+  return (value > 0 ? '+' : '') + Number(value).toLocaleString('zh-CN');
+}
+function compareText(report) {
+  const item = (label, value) => `${label} ${value == null ? '未获取' : (value > 0 ? '+' : '') + Number(value).toLocaleString('zh-CN')}`;
+  return `较上一${report.kind === 'month' ? '月' : report.kind === 'week' ? '周' : '日'} ${item('发帖', report.compare?.posts)} · ${item('浏览', report.compare?.impressions)} · ${item('涨粉', report.compare?.growth)}`;
+}
 function vTraffic() {
-  return `<div class="h1">流量</div><p class="lead">日报、周报、月报还没生成。这一步只把页面放出来，不拉数，也不重算。</p>
-    <div class="grid g4">${tile('发帖', '–', '尚无数据')}${tile('浏览', '–', '尚无数据')}${tile('互动', '–', '尚无数据')}${tile('涨粉', '–', '尚无数据')}</div>
-    ${sec('复盘', '日 / 周 / 月')}
-    <div class="panel">
-      <div class="ctabs"><button class="ct" type="button">日</button><button class="ct on" type="button">周</button><button class="ct" type="button">月</button></div>
-      <div class="btns"><button class="btn pri" type="button" disabled>生成</button></div>
-      <div class="site-off empty" style="height:24vh">还没有复盘。生成留到后面的步骤，现在不会拉数。</div>
+  const report = S.reports?.[reportKind];
+  const tabs = `<div class="ctabs"><button class="ct ${reportKind === 'day' ? 'on' : ''}" type="button" data-report="day">日</button><button class="ct ${reportKind === 'week' ? 'on' : ''}" type="button" data-report="week">周</button><button class="ct ${reportKind === 'month' ? 'on' : ''}" type="button" data-report="month">月</button></div>`;
+  const button = `<div class="btns"><button class="btn pri" id="report-build" type="button">生成</button></div>`;
+  if (!report) {
+    return `<div class="h1">流量</div><p class="lead">日报、周报、月报只重算已经入库的数，不会去拉新数据。</p>
+      ${sec('复盘', '日 / 周 / 月')}
+      <div class="panel">${tabs}${button}<div class="site-off empty" style="height:24vh">这一档还没有复盘。点生成，按库里的快照重算。</div></div>`;
+  }
+  const rows = report.rows || [];
+  const body = rows.map(row => `<tr>
+      <td><a href="#/posts/${encodeURIComponent(row.handle)}"><b>@${esc(row.handle)}</b></a>${row.displayName ? `<div class="fine">${esc(row.displayName)}</div>` : ''}</td>
+      <td>${esc(row.group) || '未分组'}</td>
+      <td class="n">${metricCell(row.followers, 'A', false, '')}</td>
+      <td class="n">${growthText(row.growth)}</td>
+      <td class="n">${row.posts.original} / ${row.posts.quote} / ${row.posts.self_reply}</td>
+      <td class="n">${metricCell(row.impressions, 'A', false, '')}</td>
+      <td class="n">${row.engagementRate == null ? '<span style="color:var(--t3)">未获取</span>' : `${esc(row.engagementRate)}%`}</td>
+      <td>${row.top?.url ? `<a href="${esc(row.top.url)}">${esc(row.top.url)}</a><div class="fine">浏览 ${metricText(row.top.impressions)} · 赞 ${metricText(row.top.likes)} · 转 ${metricText(row.top.reposts)} · 评 ${metricText(row.top.replies)} · 藏 ${metricText(row.top.bookmarks)}</div>` : '<span style="color:var(--t3)">未获取</span>'}</td>
+      <td>${viralChips({ absolute: row.viralAbsolute > 0, relative: row.viralRelative > 0 }) || '<span style="color:var(--t3)">–</span>'}<div class="fine">甲 ${row.viralAbsolute} / 乙 ${row.viralRelative}</div></td>
+      ${report.kind === 'day' ? '' : `<td class="n">${row.median == null ? '<span style="color:var(--t3)">未获取</span>' : esc(Number(row.median).toLocaleString('zh-CN'))}</td>`}
+    </tr>`).join('') || '<tr><td colspan="9"><div class="empty" style="height:16vh">这个周期没有在观察的号。</div></td></tr>';
+  const medianHead = report.kind === 'day' ? '' : '<th class="n">浏览中位数</th>';
+  return `<div class="h1">${reportName(report.kind)}</div><p class="lead">${esc(report.label)}（上海时间，结束时刻不算在内）。两种爆款都标出来。主页访问和链接点击是公开数据不可得。转化先不做。</p>
+    <div class="grid g4">${tile('在线 / 失效', `${fmt(report.accountsOnline)} / ${fmt(report.accountsDead)}`, '失效含封禁、注销、查无此人')}${tile('发帖', fmt(report.posts), `原创 ${fmt(report.kinds.original)} · 引用 ${fmt(report.kinds.quote)} · 串推 ${fmt(report.kinds.self_reply)}`)}${tile('浏览', metricText(report.impressions), compareText(report))}${tile('涨粉', growthText(report.growth), `粉丝 ${metricText(report.followers)}`)}</div>
+    ${sec(reportName(report.kind), `<span class="st-chip failed" title="浏览超过 20 万"><i>甲</i>爆款(>20万) ${fmt(report.viralAbsolute)}</span> <span class="st-chip awaiting_user" title="至少达到本号 28 天中位数的 5 倍，并且不少于 5000"><i>乙</i>爆款(相对中位数) ${fmt(report.viralRelative)}</span>`)}
+    <div class="panel">${tabs}${button}
+      <div class="tw"><table><thead><tr><th>账号</th><th>分组</th><th class="n">粉丝</th><th class="n">涨粉</th><th class="n">原创/引用/串推</th><th class="n">浏览</th><th class="n">互动率</th><th>最高曝光帖</th><th>爆款</th>${medianHead}</tr></thead><tbody>${body}</tbody></table></div>
+      <p class="fine">${report.kind === 'day' ? '日报不列每帖浏览中位数。' : `每帖浏览中位数 ${report.median == null ? '未获取' : Number(report.median).toLocaleString('zh-CN')}。`}问题分析和调整措施留空，不自动编写。短剧周表用 export drama-weekly 追加到数据目录的 短剧周数据.xlsx，爆款列只算超过 20 万。</p>
     </div>`;
 }
 function watchChip(row) {
@@ -154,6 +188,23 @@ async function load() {
   }
 }
 document.addEventListener('click', async (event) => {
+  const reportTab = event.target.closest('[data-report]');
+  if (reportTab) {
+    reportKind = reportTab.dataset.report;
+    render();
+    return;
+  }
+  if (event.target.id === 'report-build') {
+    event.target.disabled = true;
+    try {
+      const body = await api('/api/reports?rebuild=1');
+      S.reports = body.reports;
+      toast('已按库里的数重算');
+      render();
+    } catch (error) { toast(error.message); }
+    finally { if (event.target.isConnected) event.target.disabled = false; }
+    return;
+  }
   const tab = event.target.closest('.ctabs .ct');
   if (tab?.parentElement) {
     for (const item of tab.parentElement.querySelectorAll('.ct')) item.classList.toggle('on', item === tab);
