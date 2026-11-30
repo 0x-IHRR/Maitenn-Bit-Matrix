@@ -1,0 +1,94 @@
+// 从麦田 mt.js 复制的公共函数。导航换成矩阵 / 流量 / 名单 / 系统；灯换成数据源 A/B/C；Logo 只留 X。
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmt = (n) => n == null ? '–' : Math.round(n).toLocaleString('en-US');
+const sgn = (n) => (n > 0 ? '+' : '') + fmt(n);
+const pad = (n) => String(n).padStart(2, '0');
+const pct = (a, b, d = 0) => b ? (a / b * 100).toFixed(d) + '%' : '–';
+const sum = (arr, k) => arr.reduce((s, r) => s + (r[k] || 0), 0);
+const PN = { bilibili: 'B站', douyin: '抖音', xhs: '小红书', channels: '视频号', youtube: 'YouTube', x: 'X', instagram: 'Instagram' };
+const LOGO = { x: { d: 'M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.638 7.584H.474l8.6-9.83L0 1.154h7.594l5.243 6.932ZM17.61 20.644h2.039L6.486 3.24H4.298Z', bg: '#16161a', dark: 1 } };
+const logo = (p) => { const l = LOGO[p]; if (!l) return ''; return `<span class="lg" style="--bg:${l.bg}">${l.img ? `<img src="${l.img}" alt="">` : `<svg viewBox="0 0 24 24">${l.stroke ? `<path d="${l.stroke}" fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round"/>` : `<path d="${l.d}" fill="#fff"/>`}</svg>`}</span>`; };
+const safeUrl = (u) => /^https?:\/\//.test(u || '') ? esc(u) : '';
+const shanghaiParts = (iso) => new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Shanghai', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(iso));
+const when = (iso) => {
+  if (!iso) return '';
+  const date = new Date(iso);
+  if (isNaN(date)) return esc(iso);
+  const parts = shanghaiParts(date);
+  const pick = (type) => parts.find(item => item.type === type).value;
+  return `${Number(pick('month'))}/${Number(pick('day'))} ${pick('hour')}:${pick('minute')}`;
+};
+const ago = (iso) => { const m = Math.round((Date.now() - new Date(iso)) / 60000); return m < 1 ? '刚刚' : m < 60 ? m + ' 分钟前' : m < 1440 ? Math.round(m / 60) + ' 小时前' : Math.round(m / 1440) + ' 天前'; };
+const chip = (t) => `<span class="st-chip ${esc(t.state)}"><i>${({ published: '✓', scheduled: '◷', awaiting_user: '!', filled: '!', failed: '✕', not_logged_in: '✕', running: '…', planned: '◌' })[t.state] || '○'}</i>${esc(t.stateCn)}</span>`;
+const delta = (a, b) => { if (!b) return '<span style="color:var(--t3)">前 7 天没有数据</span>'; const p = (a - b) / b * 100; return `<span class="pill ${p >= 0 ? 'up' : 'down'}">${p >= 0 ? '↑' : '↓'} ${Math.abs(p).toFixed(0)}%</span><span style="color:var(--t3)">较前 7 天 ${fmt(b)}</span>`; };
+async function api(p) { const r = await fetch(p); if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.status); return r.json(); }
+function toast(t, ms = 2600) { const d = document.createElement('div'); d.className = 'toast'; d.textContent = t; document.body.append(d); setTimeout(() => d.remove(), ms); }
+function healthLight(h) {
+  const issues = h.issues || [];
+  return issues.length ? `<a class="light ${issues.some(i => i.level === 'bad') ? 'bad' : 'warn'}" href="#/system">数据提醒 ${issues.length}</a>` : '';
+}
+function healthNotices(h) {
+  const issues = h.issues || [];
+  if (!issues.length) return '';
+  return `<div class="panel" id="data-notices"><div class="ph"><h3>数据提醒</h3><span class="note">基础数据与后台指标分别记录</span></div>${[['bad', '需处理', 'failed'], ['warn', '部分数据', 'awaiting_user']].map(([level, label, chipState]) => {
+    const rows = issues.filter(i => i.level === level);
+    return rows.length ? `<details ${level === 'bad' ? 'open' : ''}><summary><b>${label}</b><span>${rows.length} 项</span></summary>${rows.map(issue => `<div class="prow" role="${level === 'bad' ? 'alert' : 'status'}"><span class="st-chip ${chipState}"><i>${level === 'bad' ? '!' : 'i'}</i>${level === 'bad' ? '待处理' : '提示'}</span><span>${esc(issue.text)}</span></div>`).join('')}</details>` : '';
+  }).join('')}</div>`;
+}
+function topbar(O, on) {
+  const now = new Date();
+  const weekName = { Sun: '日', Mon: '一', Tue: '二', Wed: '三', Thu: '四', Fri: '五', Sat: '六' };
+  const week = weekName[new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Shanghai', weekday: 'short' }).format(now)] || '';
+  const parts = shanghaiParts(now);
+  const pick = (type) => parts.find(item => item.type === type).value;
+  const sources = O.sources || {};
+  const lights = [['A', '数据源 A 未运行'], ['B', '数据源 B 未启用'], ['C', '数据源 C 无缓存']].map(([key, fallback]) => {
+    const item = sources[key] || {};
+    const state = item.state === 'ok' ? 'ok' : item.state === 'bad' ? 'bad' : 'warn';
+    return `<span class="light ${state}">${esc(item.label || fallback)}</span>`;
+  }).join('');
+  const nav = [['#/matrix', '矩阵', 'matrix'], ['#/traffic', '流量', 'traffic'], ['#/watchlist', '名单', 'watchlist'], ['#/system', '系统', 'system']];
+  return `<div class="top"><a class="logo" href="#/matrix">X 矩阵数据监控</a><div class="tag">只读公开数据</div><div class="nav">${nav.map(([href, text, key]) => `<a class="${key === on ? 'on' : ''}" href="${href}">${text}</a>`).join('')}</div>
+    <div class="lights">${lights}${healthLight(O.health || {})}</div>
+    <div class="clock"><small>${Number(pick('month'))}/${Number(pick('day'))} 周${week}</small>${pick('hour')}:${pick('minute')}</div>
+    </div>`;
+}
+function niceMax(v) { const p = Math.pow(10, Math.floor(Math.log10(Math.max(v, 1)))); const m = v / p; return (m <= 1 ? 1 : m <= 1.5 ? 1.5 : m <= 2 ? 2 : m <= 3 ? 3 : m <= 4 ? 4 : m <= 5 ? 5 : m <= 7.5 ? 7.5 : 10) * p; }
+function drawCols(el, rows, unit = '') {
+  const w = el.clientWidth, h = el.clientHeight; if (w < 60 || h < 60 || !rows.length) return;
+  const L = 52, R = 6, T = 18, B = 20, n = rows.length, pw = w - L - R, ph = h - T - B, band = pw / n, bw = Math.min(24, Math.max(2, band - 4));
+  const top = niceMax(Math.max(...rows.map(r => r.y), 1)), Y = (v) => T + ph - v / top * ph, id = 'g' + Math.random().toString(36).slice(2, 7);
+  let s = `<svg width="${w}" height="${h}"><defs><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0071e3"/><stop offset="1" stop-color="#0071e3" stop-opacity=".45"/></linearGradient></defs>`;
+  for (const t of [0, top / 2, top]) s += `<line x1="${L}" x2="${w - R}" y1="${Y(t)}" y2="${Y(t)}" stroke="rgba(0,0,0,.07)"/><text x="${L - 6}" y="${Y(t) + 4}" text-anchor="end">${unit}${t >= 10000 ? t / 10000 + '万' : fmt(t)}</text>`;
+  rows.forEach((r, i) => {
+    const x = L + i * band + (band - bw) / 2, bh = r.y / top * ph, y = Y(r.y), rr = Math.min(5, bh, bw / 2);
+    if (r.y > 0) s += `<path class="bar" style="animation-delay:${i * 14}ms" opacity="${i >= n - 7 ? 1 : .42}" d="M${x.toFixed(1)},${(T + ph).toFixed(1)} V${(y + rr).toFixed(1)} q0,${-rr} ${rr},${-rr} h${(bw - 2 * rr).toFixed(1)} q${rr},0 ${rr},${rr} V${(T + ph).toFixed(1)} Z" fill="url(#${id})"/>`;
+    if ((i % 5 === 0 && n - 1 - i > 4) || i === n - 1) s += `<text x="${(x + bw / 2).toFixed(1)}" y="${h - 5}" text-anchor="${i === n - 1 ? 'end' : 'middle'}">${esc(r.x)}</text>`;
+    s += `<rect x="${(L + i * band).toFixed(1)}" y="${T}" width="${band.toFixed(1)}" height="${ph}" fill="transparent" data-tip="${esc(r.x)}  ${unit}${fmt(r.y)}"/>`;
+  });
+  const mx = rows.reduce((a, r, i) => r.y > rows[a].y ? i : a, 0);
+  if (rows[mx].y > 0) s += `<text x="${(L + mx * band + band / 2).toFixed(1)}" y="${Y(rows[mx].y) - 5}" text-anchor="middle" style="fill:var(--t1);font-weight:600">${unit}${fmt(rows[mx].y)}</text>`;
+  el.innerHTML = s + '</svg>';
+}
+function drawLines(el, series) {
+  const w = el.clientWidth, h = el.clientHeight; let all = series.flatMap(s => s.pts); if (w < 60 || h < 60) return;
+  series = series.filter(s => s.pts.length >= 2); const span = all.length ? Math.max(...all.map(p => p[0])) - Math.min(...all.map(p => p[0])) : 0;
+  if (!series.length || span < 3600e3) { el.innerHTML = '<div class="empty">采样还不够，攒到两次以上（间隔几小时）这里会画出走势</div>'; return; }
+  all.length = 0; all.push(...series.flatMap(s => s.pts));
+  const L = 52, R = 70, T = 14, B = 22, x0 = Math.min(...all.map(p => p[0])), x1 = Math.max(...all.map(p => p[0])), top = niceMax(Math.max(...all.map(p => p[1]), 1));
+  const X = (t) => L + (t - x0) / (x1 - x0) * (w - L - R), Y = (v) => T + (h - T - B) - v / top * (h - T - B);
+  let s = `<svg width="${w}" height="${h}">`;
+  for (const t of [0, top / 2, top]) s += `<line x1="${L}" x2="${w - R}" y1="${Y(t)}" y2="${Y(t)}" stroke="rgba(42,54,200,.2)"/><text x="${L - 6}" y="${Y(t) + 4}" text-anchor="end">${t >= 10000 ? t / 10000 + '万' : fmt(t)}</text>`;
+  series.forEach((sr, i) => { if (!sr.pts.length) return; const last = sr.pts[sr.pts.length - 1];
+    const colorKey = Object.keys(PN).find(k => PN[k] === sr.name);
+    const stroke = colorKey ? `var(--p-${colorKey})` : '#0071e3';
+    s += `<polyline points="${sr.pts.map(p => X(p[0]).toFixed(1) + ',' + Y(p[1]).toFixed(1)).join(' ')}" fill="none" stroke="${stroke}" stroke-opacity="1" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/><circle cx="${X(last[0]).toFixed(1)}" cy="${Y(last[1]).toFixed(1)}" r="4" fill="${stroke}" stroke="#fff" stroke-width="2" data-tip="${esc(sr.name)}  ${fmt(last[1])}"/><text x="${(X(last[0]) + 8).toFixed(1)}" y="${(Y(last[1]) + 4).toFixed(1)}" style="fill:var(--t2)">${esc(sr.name)}</text>`; });
+  const f = (t) => { const d = new Date(t); return `${d.getMonth() + 1}/${d.getDate()} ${pad(d.getHours())}:00`; };
+  s += `<text x="${L}" y="${h - 5}">${f(x0)}</text><text x="${w - R}" y="${h - 5}" text-anchor="end">${f(x1)}</text>`;
+  el.innerHTML = s + '</svg>';
+}
+(() => {
+  const tip = document.createElement('div'); tip.id = 'tip'; document.addEventListener('DOMContentLoaded', () => document.body.append(tip));
+  document.addEventListener('mousemove', (e) => { const t = e.target.closest && e.target.closest('[data-tip]'); if (!t) { tip.style.display = 'none'; return; } tip.textContent = t.dataset.tip; tip.style.display = 'block'; tip.style.left = Math.min(innerWidth - tip.offsetWidth - 8, e.clientX + 14) + 'px'; tip.style.top = Math.max(8, e.clientY - 34) + 'px'; });
+})();

@@ -1,0 +1,173 @@
+// 只读空页面。没有发帖、点赞、关注、评论、转发或私信的接口。
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { assertSafeDataDir, ensureLayout, resolveConfig } from './lib/config.mjs';
+import { openDatabase } from './lib/db.mjs';
+import { COOKIE_NAME, cookieHeader, ensureAccessKey, keyEqual, readCookie } from './lib/auth.mjs';
+import { requestAllowed } from './lib/guard.mjs';
+import { readTunnel } from './lib/tunnel.mjs';
+
+const SECURITY = {
+  'x-robots-tag': 'noindex, nofollow',
+  'referrer-policy': 'no-referrer',
+  'x-content-type-options': 'nosniff',
+  'cache-control': 'no-store',
+};
+
+const REJECT_HTML = `<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>需要访问口令 · X 矩阵数据监控</title>
+<style>
+  body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#f5f5f7;color:#1d1d1f;font:15px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",sans-serif}
+  .panel{width:min(440px,calc(100% - 32px));background:#fff;border-radius:20px;box-shadow:0 1px 2px rgba(0,0,0,.04),0 6px 20px rgba(0,0,0,.05);padding:28px 32px}
+  h1{margin:0 0 8px;font-size:22px;font-weight:600}
+  p{margin:0;color:#6e6e73}
+  code{color:#1d1d1f}
+</style>
+</head>
+<body>
+  <div class="panel">
+    <h1>需要访问口令</h1>
+    <p>这个页面不公开。请用带 <code>?key=</code> 的完整链接打开一次。没有口令，或口令不对，都不能进入。</p>
+  </div>
+</body>
+</html>`;
+
+const STATIC_FILES = {
+  '/static/mt.css': ['web/mt.css', 'text/css; charset=utf-8'],
+  '/static/mt.js': ['web/mt.js', 'text/javascript; charset=utf-8'],
+  '/static/editorial.js': ['web/editorial.js', 'text/javascript; charset=utf-8'],
+  '/static/app.js': ['web/app.js', 'text/javascript; charset=utf-8'],
+  '/static/icon-180.png': ['web/icon-180.png', 'image/png'],
+  '/static/icon-512.png': ['web/icon-512.png', 'image/png'],
+  '/static/x.svg': ['web/logos/x.svg', 'image/svg+xml'],
+};
+
+function send(res, code, body, type = 'application/json; charset=utf-8', extra = {}) {
+  const payload = Buffer.isBuffer(body) || typeof body === 'string' ? body : JSON.stringify(body);
+  res.writeHead(code, { 'content-type': type, ...SECURITY, ...extra });
+  res.end(payload);
+}
+
+function statusBody(dataDir) {
+  const tunnel = readTunnel(dataDir);
+  return {
+    name: 'X 矩阵数据监控',
+    empty: true,
+    now: new Date().toISOString(),
+    sources: {
+      A: { state: 'warn', label: '数据源 A 未运行' },
+      B: { state: 'warn', label: '数据源 B 未启用' },
+      C: { state: 'warn', label: '数据源 C 无缓存' },
+    },
+    tunnel: { base: tunnel.base, at: tunnel.at },
+    unavailable: ['主页访问', '链接点击'],
+    runs: [],
+    watchlist: [],
+    matrix: [],
+    health: { issues: [] },
+  };
+}
+
+function manifest() {
+  return {
+    name: 'X 矩阵数据监控',
+    short_name: 'X矩阵',
+    start_url: '/',
+    display: 'standalone',
+    background_color: '#f5f5f7',
+    theme_color: '#f5f5f7',
+    icons: [
+      { src: '/static/icon-180.png', sizes: '180x180', type: 'image/png' },
+      { src: '/static/icon-512.png', sizes: '512x512', type: 'image/png' },
+    ],
+  };
+}
+
+export function createHandler({ appRoot, dataDir, key }) {
+  return function handle(req, res) {
+    req.resume();
+    const port = req.socket.localPort;
+    const tunnel = readTunnel(dataDir);
+    const allowed = requestAllowed(req, { port, tunnelHostname: tunnel.hostname });
+    if (!allowed.ok) return send(res, allowed.status, { error: allowed.error });
+    const url = new URL(req.url || '/', 'http://127.0.0.1');
+    const cookieOk = keyEqual(readCookie(req.headers.cookie, COOKIE_NAME), key);
+    const queryKey = url.searchParams.get('key');
+    const queryOk = queryKey != null && keyEqual(queryKey, key);
+    if (!cookieOk) {
+      if (queryOk) {
+        const secure = Boolean(tunnel.hostname) && (allowed.host === tunnel.hostname || allowed.host === `${tunnel.hostname}:443`);
+        return send(res, 302, '', 'text/plain; charset=utf-8', {
+          'set-cookie': cookieHeader(key, { secure }),
+          location: url.pathname || '/',
+        });
+      }
+      if (url.pathname.startsWith('/api/')) return send(res, 401, { error: '需要访问口令' });
+      return send(res, 401, REJECT_HTML, 'text/html; charset=utf-8');
+    }
+    if (req.method !== 'GET') return send(res, 405, { error: '这一步没有写操作' });
+    if (url.pathname === '/api/health') return send(res, 200, { ok: true, product: 'x-matrix-monitor', empty: true });
+    if (url.pathname === '/api/status') return send(res, 200, statusBody(dataDir));
+    if (url.pathname === '/manifest.webmanifest') return send(res, 200, manifest(), 'application/manifest+json');
+    const file = STATIC_FILES[url.pathname];
+    if (file) {
+      const full = path.join(appRoot, file[0]);
+      if (!full.startsWith(appRoot + path.sep) || !fs.existsSync(full)) return send(res, 404, '');
+      return send(res, 200, fs.readFileSync(full), file[1]);
+    }
+    if (url.pathname === '/') return send(res, 200, fs.readFileSync(path.join(appRoot, 'web/index.html')), 'text/html; charset=utf-8');
+    if (url.pathname.startsWith('/api/')) return send(res, 404, { error: '没有这个接口' });
+    return send(res, 404, '<!doctype html><meta charset="utf-8"><title>没有这一页</title><p>没有这一页。</p>', 'text/html; charset=utf-8');
+  };
+}
+
+export async function startServer(options = {}) {
+  const cfg = resolveConfig(options);
+  assertSafeDataDir(cfg.dataDir, cfg.appRoot);
+  ensureLayout(cfg.dataDir);
+  const key = ensureAccessKey(cfg.dataDir);
+  const db = openDatabase(path.join(cfg.dataDir, 'monitor.db'));
+  const handler = createHandler({ appRoot: cfg.appRoot, dataDir: cfg.dataDir, key });
+  const server = http.createServer((req, res) => {
+    try { handler(req, res); }
+    catch (error) {
+      try { send(res, 500, { error: '服务内部出错' }); } catch { /* 连接已经结束 */ }
+      console.error(error.message);
+    }
+  });
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(cfg.port, cfg.host, resolve);
+  });
+  const address = server.address();
+  const port = address.port;
+  const pidFile = path.join(cfg.dataDir, 'server.pid');
+  fs.writeFileSync(pidFile, `${process.pid}\n`, { mode: 0o600 });
+  server.on('close', () => {
+    try { if (fs.readFileSync(pidFile, 'utf8').trim() === String(process.pid)) fs.rmSync(pidFile, { force: true }); } catch { /* 已经清掉 */ }
+    try { db.close(); } catch { /* 已经关闭 */ }
+  });
+  return { server, port, host: cfg.host, key, dataDir: cfg.dataDir, db };
+}
+
+const isMain = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
+if (isMain) {
+  try {
+    const started = await startServer();
+    console.log(`X 矩阵数据监控  http://${started.host}:${started.port}/`);
+    console.log(`密钥文件  ${path.join(started.dataDir, 'access.key')}`);
+    const shutdown = () => started.server.close(() => process.exit(0));
+    process.on('SIGTERM', shutdown);
+    process.on('SIGINT', shutdown);
+  } catch (error) {
+    console.error(error.message);
+    process.exit(1);
+  }
+}

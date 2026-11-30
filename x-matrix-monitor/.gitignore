@@ -1,0 +1,13 @@
+# 运行时才出现。密钥和数据库不要进仓库。
+data/
+config.json
+access.key
+public-url.txt
+tunnel.json
+cloudflared.log
+ensure.lock
+*.pid
+*.db
+*.db-wal
+*.db-shm
+*.db-journal

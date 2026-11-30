@@ -1,0 +1,180 @@
+# X 矩阵数据监控
+
+第①步：骨架和部署。页面能打开，但是空的。不拉数，不改名单，不算复盘。
+
+只读公开数据。不发帖，不点赞、关注、评论、转发或私信。不做反检测，不控制多个账号，不绕过平台限制。不用付费 X API。不存密码。这里没有比特浏览器的代码。
+
+界面和一部分纯函数从本仓库的麦田模块复制而来，按 MIT 使用，许可见 [LICENSE](LICENSE)。复制之后不再引用原来的文件，也不和 `matrix.db` 或麦田进程共用数据。
+
+## 在云端电脑上部署
+
+目标是一台 Linux 云端电脑。正式使用不要放在 Mac 上。需要 Node。方案写的是 Node 24；这套代码只用 Node 自带模块，在 Node 22 上也能跑。没有 npm 依赖，不用 `npm install`。
+
+### 1. 代码放哪
+
+就在本仓库的 `x-matrix-monitor/`。不要另建仓库，也不要改这个目录以外的文件。
+
+```bash
+cd /path/to/Maitenn-Bit-Matrix/x-matrix-monitor
+```
+
+### 2. 数据目录
+
+默认是 `/workspace/x-matrix-monitor-data`。里面会有：
+
+| 路径 | 内容 |
+|---|---|
+| `monitor.db` | SQLite。第①步只建表 |
+| `access.key` | 访问密钥。权限 `600`。第一次启动时生成，之后一直用同一把 |
+| `public-url.txt` | 带 `?key=` 的完整链接。权限 `600` |
+| `tunnel.json` | 不含密钥的基址和更新时间 |
+| `raw/` `inbox-b/` `backups/` | 空目录，留给后面的步骤 |
+| `server.pid` `tunnel.pid` `cloudflared.log` | 运行时文件 |
+
+这些都不进 git。
+
+如果算出来的数据目录落在本 git 仓库里面、又不在 `x-matrix-monitor/` 里，程序会拒绝启动。这样不会写进麦田自己的 `data/`。当前这台云端电脑的 `/workspace` 指向仓库根，直接用默认路径就会被拒绝。请指到仓库外面，或者指到本目录里的 `data/`（已被 gitignore）：
+
+```bash
+sudo mkdir -p /var/lib/x-matrix-monitor-data
+sudo chown "$USER" /var/lib/x-matrix-monitor-data
+export XM_DATA_DIR=/var/lib/x-matrix-monitor-data
+```
+
+这台机器若不能写 `/var/lib`：
+
+```bash
+export XM_DATA_DIR="$PWD/data"
+```
+
+也可以把 `config.example.json` 复制成 `config.json` 再改 `dataDir`。`config.json` 不进 git。不要把密钥写进配置。
+
+### 3. 安装 cloudflared
+
+一个二进制文件，不是 npm 包，也不需要 Cloudflare 账号。
+
+```bash
+curl -fsSL -o /tmp/cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
+install -m 755 /tmp/cloudflared /usr/local/bin/cloudflared
+cloudflared --version
+```
+
+不在默认路径时：
+
+```bash
+export XM_CLOUDFLARED=/usr/local/bin/cloudflared
+```
+
+### 4. 启动
+
+```bash
+cd /path/to/Maitenn-Bit-Matrix/x-matrix-monitor
+export XM_DATA_DIR=/var/lib/x-matrix-monitor-data
+node cli.mjs ensure-server
+```
+
+这条命令会：
+
+1. 数据目录不存在就建好，权限 `700`。
+2. 没有 `access.key` 就用 32 字节随机数生成一把（`base64url`，大约 43 个字符），权限 `600`。已有的钥匙不会换。
+3. `127.0.0.1:8791` 上如果还没有本服务，就拉起。只监听这个地址。配置里写成别的地址也会被忽略。
+4. 拉起 `cloudflared` 快速隧道（`*.trycloudflare.com`）。
+5. 把带密钥的完整链接写入 `public-url.txt`，把不含密钥的基址写入 `tunnel.json`。
+
+标准输出只提示文件路径，不打印密钥。基址和上次不同时，请私下把 `public-url.txt` 里的整段链接发给方正，不要发到群里，不要贴到 issue，也不要提交到仓库。
+
+服务或隧道已经在跑时，再执行一次不会另开进程，也不会把隧道重启（避免网址无故变化）。
+
+只在本机看页面、先不开隧道：
+
+```bash
+node cli.mjs ensure-server --no-tunnel
+```
+
+或者：
+
+```bash
+XM_DATA_DIR=/var/lib/x-matrix-monitor-data node server.mjs
+```
+
+`node server.mjs` 不会打开公网隧道。
+
+端口默认 `8791`，避开麦田的 `8790`。要改的话设置 `XM_PORT`。
+
+### 5. 停止
+
+```bash
+XM_DATA_DIR=/var/lib/x-matrix-monitor-data node cli.mjs stop
+```
+
+只结束这个数据目录里记下的页面进程和隧道进程。命令行对不上的进程不会动。
+
+### 6. 打开
+
+用 `public-url.txt` 里的链接打开。第一次会校验 `?key=`，通过后种下名为 `xm_key` 的 cookie（`HttpOnly`、`SameSite=Lax`、`Path=/`；从隧道的 https 地址进来时还有 `Secure`），再跳到 `/`，地址栏里不再带着密钥。之后靠 cookie。
+
+不带密钥，或密钥不对，一律是 401，页面上写「需要访问口令」。静态文件和接口也一样。
+
+快速隧道的主机名在进程重启、机器换新或隧道重连之后会变。旧链接随即失效，要用新的带 `?key=` 的链接再开一次。密钥本身不变。
+
+服务只接受两类 Host：`127.0.0.1` / `localhost`，以及 `tunnel.json` 里当前这个隧道主机名。别的主机名是 403。跨站请求也是 403。
+
+全站带 `X-Robots-Tag: noindex`。
+
+## 现在能看到什么
+
+四个空页面：
+
+- **矩阵**：还没有观察账号。粉丝、发帖、浏览留空，不用 0 填。
+- **流量**：日 / 周 / 月的位置在，生成按钮是停用的，不会拉数。
+- **名单**：空表。这一步不能增删。
+- **系统**：数据源 A/B/C 都还没跑。写明主页访问和链接点击是「公开数据不可得」。已登录时可以看到不含密钥的隧道基址。
+
+顶栏的灯是「数据源 A / B / C」，不是麦田原来的比特接口灯。
+
+## 测试
+
+```bash
+cd x-matrix-monitor
+node --test tests/*.test.mjs
+```
+
+在仓库根目录执行 `npm test` 时，也会带上这里的测试。
+
+## 目录
+
+```
+x-matrix-monitor/
+  server.mjs          页面和只读接口
+  cli.mjs             ensure-server / stop
+  config.example.json
+  lib/                建表、密钥、隧道、从麦田复制的纯函数
+  src/access.mjs      Cloudflare Access 的校验函数，原样复制，这一步不启用
+  web/                mt.css、mt.js、空页面
+  tests/
+```
+
+后面的步骤不在这次：定时拉数和清洗、名单编辑、矩阵上的数字、日报周报月报、备用 CLI、历史导入。
+
+## 复制了哪些麦田组件
+
+| 来源 | 放到 | 怎么用 |
+|---|---|---|
+| `src/web/mt.css` | `web/mt.css` | 整份，不改 |
+| `src/web/mt.js` | `web/mt.js` | 格式化、顶栏、提示、图表。导航和灯按本项目改过，Logo 只留 X |
+| `src/web/editorial.js` | `web/editorial.js` | 矩阵表和粉丝走势。列改成监控页要用的那些，没有环境切换 |
+| `src/web/icon-180.png`、`icon-512.png`、`logos/x.svg` | `web/` | 原样 |
+| `src/access.mjs` | `src/access.mjs` | 原样。服务没有调用它 |
+| `src/web.mjs` | `server.mjs`、`lib/guard.mjs`、`lib/auth.mjs` | 本机 Host / 来源检查，以及 `?key=` 和 cookie |
+| `src/tunnel.mjs` | `lib/tunnel.mjs`、`cli.mjs` | 快速隧道的参数、日志解析、写入数据目录。命名隧道的参数留着，没有接上 |
+| `src/matrix/schedule.mjs` | `lib/schedule.mjs` | `shanghaiDay`、`shanghaiHour`、`dueSlot`、`runPaced`、`randomIntervalMs` |
+| `src/matrix/review.mjs` | `lib/review.mjs` | 复盘纯函数。数据提醒里不再写登录页或浏览器窗口 |
+| `src/matrix/editorial.mjs` | `lib/dates.mjs` | `shanghaiDate` |
+| `src/matrix/matrix-view.mjs` | `lib/matrix-view.mjs` | `growthOverDays`、`matrixRows`。去掉了 profile 和后台字段 |
+| `src/matrix/store.mjs` | `lib/db.mjs`、`lib/metrics.mjs` | 事务、补列、`validMetric`、`metricAliases`、只认 X 的 `identityOf` |
+| `src/matrix/collector.mjs` | `lib/post-link.mjs` | `postKey`、`normalizeIdentity`，只认 X |
+| `src/matrix/export.mjs` | `lib/csv.mjs` | `cell`、`line` |
+
+`board.html` 在方案里标成可选，可以放到第二期，这一步没有复制大屏。没有复制飞书通知；网址变了由值守的人读 `public-url.txt` 再私下转发。
+
+`web/mt.css` 按「整份不改」复制，文件末尾仍有一段麦田原来的环境控件样式。没有脚本去用它。

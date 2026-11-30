@@ -1,0 +1,61 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+
+const root = path.resolve(import.meta.dirname, '..');
+
+function sourceFiles(dir, acc = []) {
+  for (const name of fs.readdirSync(dir)) {
+    if (name === 'node_modules' || name === 'data' || name === 'tests') continue;
+    const full = path.join(dir, name);
+    if (fs.statSync(full).isDirectory()) sourceFiles(full, acc);
+    else if (/\.(mjs|js|html)$/.test(name)) acc.push(full);
+  }
+  return acc;
+}
+
+test('代码里没有发帖或互动调用', () => {
+  const patterns = [
+    /api\.twitter\.com/i,
+    /api\.x\.com/i,
+    /graphql\.twitter\.com/i,
+    /graphql\.x\.com/i,
+    /\/2\/tweets\b/i,
+    /statuses\/update/i,
+    /statuses\/retweet/i,
+    /friendships\/create/i,
+    /favorites\/create/i,
+    /direct_messages/i,
+    /CreateTweet/,
+    /FavoriteTweet/,
+    /CreateRetweet/,
+    /DeleteTweet/,
+    /SendDm/,
+    /onboarding\/task\.json/i,
+    /from\s+['"][^'"]*(feishu|login|browser|detect|analytics|launch|bit-profiles|profile-scope)/,
+    /比特浏览器/,
+    /bitbrowser/i,
+    /BitBrowser/,
+    /54345/,
+    /browser\/open/,
+    /browser\/close/,
+  ];
+  const hits = [];
+  for (const file of sourceFiles(root)) {
+    const lines = fs.readFileSync(file, 'utf8').split('\n');
+    lines.forEach((line, index) => {
+      for (const pattern of patterns) if (pattern.test(line)) hits.push(`${path.relative(root, file)}:${index + 1}: ${line.trim()}`);
+    });
+  }
+  assert.deepEqual(hits, []);
+  const app = fs.readFileSync(path.join(root, 'web/app.js'), 'utf8');
+  const page = fs.readFileSync(path.join(root, 'web/mt.js'), 'utf8');
+  assert.doesNotMatch(app, /method\s*:/);
+  assert.doesNotMatch(page, /method\s*:/);
+  const server = fs.readFileSync(path.join(root, 'server.mjs'), 'utf8');
+  assert.doesNotMatch(server, /import[^;]*access\.mjs/);
+  assert.equal(fs.existsSync(path.join(root, 'src/access.mjs')), true);
+  const cli = fs.readFileSync(path.join(root, 'cli.mjs'), 'utf8');
+  assert.doesNotMatch(cli, /namedTunnelArgs/);
+});
