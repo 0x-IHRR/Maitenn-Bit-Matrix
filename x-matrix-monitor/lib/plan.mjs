@@ -92,16 +92,52 @@ function markInvalid(db, row, now) {
   db.prepare(`UPDATE watchlist SET status='invalid_handle', status_detail='格式不对', status_since=?, updated_at=?, updated_by='plan' WHERE handle=?`).run(now.toISOString(), now.toISOString(), row.handle);
 }
 
+function coveredSlots(db) {
+  const rows = db.prepare(`SELECT slot, slots FROM runs WHERE status IN ('ok','partial')`).all();
+  const done = new Set();
+  for (const row of rows) {
+    if (row.slot) done.add(row.slot);
+    if (!row.slots) continue;
+    try { JSON.parse(row.slots).forEach(id => done.add(id)); } catch { /* 坏记录跳过 */ }
+  }
+  return done;
+}
+
+export function dueWork(db, now) {
+  const day = shanghaiDate(now);
+  const parts = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(now);
+  const pick = (type) => Number(parts.find(item => item.type === type).value);
+  const mins = pick('hour') * 60 + pick('minute');
+  const slots = [
+    ...SCHEDULE.matrix.map(label => ({ list: 'matrix', id: `${day}#matrix-${label}`, start: minutesOf(label) })),
+    ...SCHEDULE.benchmark.map(label => ({ list: 'benchmark', id: `${day}#benchmark-${label}`, start: minutesOf(label) })),
+  ];
+  const done = coveredSlots(db);
+  const open = slots.filter(slot => mins >= slot.start && !done.has(slot.id));
+  const lists = [];
+  if (open.some(slot => slot.list === 'matrix')) lists.push('matrix');
+  if (open.some(slot => slot.list === 'benchmark')) lists.push('benchmark');
+  return { lists, slots: open.map(slot => slot.id) };
+}
+
+function fitsQuota(spent, extra, dayLeft) {
+  if (dayLeft == null) return true;
+  return dayLeft - (spent + extra) >= LIMITS.reserve;
+}
+
 export function buildPlan({ db, now = new Date(), list, dayLeft = null, minuteLeft = null, force = false } = {}) {
-  const slotInfo = list ? { list, id: `${shanghaiDate(now)}#${list}-manual` } : activeSlot(now);
-  const chosen = slotInfo?.list || null;
+  const manual = Boolean(list);
+  const due = manual ? { lists: [list], slots: [`${shanghaiDate(now)}#${list}-manual`] } : dueWork(db, now);
+  const chosen = due.lists[0] || null;
   const base = {
     schema: 'x-plan/v1',
-    run_id: runStamp(now, chosen || 'none'),
+    run_id: runStamp(now, due.lists.join('-') || 'none'),
     source: 'A',
-    lists: chosen ? [chosen] : [],
+    lists: [...due.lists],
     generated_at: now.toISOString(),
-    slot: slotInfo?.id || null,
+    slot: due.slots[0] || null,
+    slots: [...due.slots],
+    deferred: [],
     action: 'run',
     reason: null,
     limits: {
@@ -119,28 +155,59 @@ export function buildPlan({ db, now = new Date(), list, dayLeft = null, minuteLe
     calls: [],
     output: null,
   };
-  if (!chosen) return { ...base, action: 'skip', reason: 'not-due' };
-  const existing = db.prepare(`SELECT run_id, status FROM runs WHERE slot=? AND status IN ('ok','partial','skipped') ORDER BY started_at DESC LIMIT 1`).get(base.slot);
-  if (existing && !force) return { ...base, run_id: existing.run_id, action: 'skip', reason: 'already-ran', calls: [] };
+  if (!due.lists.length) return { ...base, action: 'skip', reason: 'not-due' };
+  if (manual && !force) {
+    const existing = db.prepare(`SELECT run_id, status FROM runs WHERE slot=? AND status IN ('ok','partial','skipped') ORDER BY started_at DESC LIMIT 1`).get(base.slot);
+    if (existing) return { ...base, run_id: existing.run_id, action: 'skip', reason: 'already-ran', calls: [] };
+  }
 
-  const rows = db.prepare(`SELECT * FROM watchlist WHERE enabled=1 AND list=? COLLATE NOCASE`).all(chosen);
   const skipped = [];
-  const usable = [];
-  for (const row of rows) {
-    if (!normalizeHandle(row.handle)) {
-      skipped.push({ handle: row.handle, code: 'invalid_handle' });
-      markInvalid(db, row, now);
+  const grouped = {};
+  for (const name of due.lists) {
+    const rows = db.prepare(`SELECT * FROM watchlist WHERE enabled=1 AND list=? COLLATE NOCASE`).all(name);
+    const usable = [];
+    for (const row of rows) {
+      if (!normalizeHandle(row.handle)) {
+        skipped.push({ handle: row.handle, code: 'invalid_handle' });
+        markInvalid(db, row, now);
+        continue;
+      }
+      const posts = SKIP_POSTS.has(row.status) ? 'skip' : 'discover';
+      usable.push({ ...row, posts, since_id: row.newest_id || null });
+    }
+    grouped[name] = usable;
+  }
+  const estimateOf = (rows) => {
+    const posts = refreshPosts(db, rows.filter(row => row.posts !== 'skip').map(row => row.handle), now);
+    const refreshByHandle = new Map();
+    for (const post of posts) refreshByHandle.set(post.handle, (refreshByHandle.get(post.handle) || 0) + 1);
+    const lookupCount = rows.filter(row => row.status === 'not_found' && row.user_id).length;
+    return estimateCalls(rows.map(row => ({ ...row, refreshCount: refreshByHandle.get(row.handle) || 0 }))) + (lookupCount ? Math.ceil(lookupCount / LIMITS.pageSize) : 0);
+  };
+  const included = [];
+  const deferred = [];
+  let spent = 0;
+  for (const name of due.lists) {
+    const extra = estimateOf(grouped[name] || []);
+    if (!fitsQuota(spent, extra, dayLeft)) {
+      if (!included.length) return { ...base, action: 'skip', reason: 'skipped:quota', quota: { ...base.quota, estimated_calls: extra, day_left: dayLeft }, calls: [] };
+      deferred.push(name);
       continue;
     }
-    const posts = SKIP_POSTS.has(row.status) ? 'skip' : 'discover';
-    usable.push({ ...row, posts, since_id: row.newest_id || null });
+    included.push(name);
+    spent += extra;
   }
+  const usable = included.flatMap(name => grouped[name] || []);
+  base.lists = included;
+  base.deferred = deferred;
+  base.slots = due.slots.filter(id => !deferred.some(name => id.includes(`${name}-`) || id.endsWith(`#${name}-manual`)));
+  base.slot = base.slots[0] || null;
+  base.run_id = runStamp(now, included.join('-') || 'none');
+  if (deferred.length) base.reason = 'benchmark-deferred';
   const refresh = refreshPosts(db, usable.filter(row => row.posts !== 'skip').map(row => row.handle), now);
   const refreshByHandle = new Map();
   for (const post of refresh) refreshByHandle.set(post.handle, (refreshByHandle.get(post.handle) || 0) + 1);
-  const lookupCount = usable.filter(row => row.status === 'not_found' && row.user_id).length;
-  const estimated = estimateCalls(usable.map(row => ({ ...row, refreshCount: refreshByHandle.get(row.handle) || 0 }))) + (lookupCount ? Math.ceil(lookupCount / LIMITS.pageSize) : 0);
-  base.quota.estimated_calls = estimated;
+  base.quota.estimated_calls = spent;
   base.skipped_accounts = skipped;
   base.accounts = usable.map(row => ({
     handle: row.handle,
@@ -154,15 +221,12 @@ export function buildPlan({ db, now = new Date(), list, dayLeft = null, minuteLe
     start_time: row.since_id ? null : new Date(now.getTime() - LIMITS.refreshDays * 864e5).toISOString(),
   }));
   if (!usable.length) return { ...base, action: 'skip', reason: 'no-accounts' };
-  if (dayLeft != null && dayLeft - estimated < LIMITS.reserve) {
-    return { ...base, action: 'skip', reason: 'skipped:quota', calls: [] };
-  }
-  if (minuteLeft != null && minuteLeft < Math.min(estimated, LIMITS.minuteCap)) {
+  if (minuteLeft != null && minuteLeft < Math.min(spent || 1, LIMITS.minuteCap)) {
     const next = new Date(now);
     next.setUTCSeconds(0, 0);
     next.setUTCMinutes(next.getUTCMinutes() + 1);
     base.action = 'wait';
-    base.reason = 'minute-quota';
+    base.reason = base.reason || 'minute-quota';
     base.not_before = next.toISOString();
   }
 
@@ -171,26 +235,29 @@ export function buildPlan({ db, now = new Date(), list, dayLeft = null, minuteLe
     const seq = calls.length + 1;
     calls.push({ seq, call, save_as: `${String(seq).padStart(2, '0')}.json`, args, ...extra });
   };
-  for (const group of chunks(usable, LIMITS.pageSize)) {
-    push('get_users_by_usernames', { usernames: group.map(row => row.handle), user_fields: USER_FIELDS });
-  }
-  for (const row of [...usable].sort((a, b) => a.handle.toLowerCase().localeCompare(b.handle.toLowerCase()))) {
-    if (row.posts === 'skip') continue;
-    const discover = {
-      username: row.handle,
-      id: row.user_id || null,
-      id_from: row.user_id ? null : 'get_users_by_usernames',
-      exclude: ['retweets'],
-      since_id: row.backfill_until_id ? null : row.since_id,
-      until_id: row.backfill_until_id || null,
-      start_time: row.since_id && !row.backfill_until_id ? null : new Date(now.getTime() - LIMITS.refreshDays * 864e5).toISOString(),
-      max_results: LIMITS.pageSize,
-      max_pages: LIMITS.maxPages,
-      tweet_fields: TWEET_FIELDS,
-    };
-    push('get_users_posts', discover, { handle: row.handle });
-    if (row.backfill_until_id && row.since_id) {
-      push('get_users_posts', { ...discover, since_id: row.since_id, until_id: null, start_time: null }, { handle: row.handle, purpose: 'newer' });
+  for (const name of included) {
+    const rows = [...(grouped[name] || [])].sort((a, b) => a.handle.toLowerCase().localeCompare(b.handle.toLowerCase()));
+    for (const group of chunks(rows, LIMITS.pageSize)) {
+      push('get_users_by_usernames', { usernames: group.map(row => row.handle), user_fields: USER_FIELDS }, { list: name });
+    }
+    for (const row of rows) {
+      if (row.posts === 'skip') continue;
+      const discover = {
+        username: row.handle,
+        id: row.user_id || null,
+        id_from: row.user_id ? null : 'get_users_by_usernames',
+        exclude: ['retweets'],
+        since_id: row.backfill_until_id ? null : row.since_id,
+        until_id: row.backfill_until_id || null,
+        start_time: row.since_id && !row.backfill_until_id ? null : new Date(now.getTime() - LIMITS.refreshDays * 864e5).toISOString(),
+        max_results: LIMITS.pageSize,
+        max_pages: LIMITS.maxPages,
+        tweet_fields: TWEET_FIELDS,
+      };
+      push('get_users_posts', discover, { handle: row.handle, list: name });
+      if (row.backfill_until_id && row.since_id) {
+        push('get_users_posts', { ...discover, since_id: row.since_id, until_id: null, start_time: null }, { handle: row.handle, list: name, purpose: 'newer' });
+      }
     }
   }
   for (const ids of chunks(refresh.map(row => row.post_id), LIMITS.pageSize)) {

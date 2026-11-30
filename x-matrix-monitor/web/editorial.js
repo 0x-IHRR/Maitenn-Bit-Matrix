@@ -18,12 +18,21 @@
     return esc(`${Number(pick('month'))}/${Number(pick('day'))} ${pick('hour')}:${pick('minute')}`);
   }
   function sourceChip(source, stale) {
-    const main = source === 'A'
-      ? '<span class="st-chip published"><i>A</i>公开接口</span>'
-      : source === 'B'
-        ? '<span class="st-chip scheduled"><i>B</i>备用 CLI</span>'
-        : '<span class="st-chip idle"><i>–</i>未获取</span>';
-    return stale ? `${main} <span class="st-chip awaiting_user"><i>C</i>缓存</span>` : main;
+    if (stale) return '<span class="st-chip awaiting_user"><i>C</i>缓存</span>';
+    if (source === 'A') return '<span class="st-chip published"><i>A</i>公开接口</span>';
+    if (source === 'B') return '<span class="st-chip scheduled"><i>B</i>备用 CLI</span>';
+    return '<span class="st-chip idle"><i>–</i>未获取</span>';
+  }
+  function marked(value, row, suffix = '') {
+    const body = value == null ? '<span style="color:var(--t3)">未获取</span>' : `${esc(Number(value).toLocaleString('zh-CN'))}${suffix}`;
+    const src = typeof sourceText === 'function' ? sourceText(row.source, row.stale) : '';
+    const time = row.dataTime ? when(row.dataTime) : '';
+    return `${body}<div class="fine">${esc(src)}${time ? ` · ${time}` : ''}</div>`;
+  }
+  function viralCell(row) {
+    const chips = viralChips({ absolute: row.viralAbsolute > 0, relative: row.viralRelative > 0 });
+    const counts = `${row.viralAbsolute ? `甲 ${row.viralAbsolute}` : ''}${row.viralAbsolute && row.viralRelative ? ' · ' : ''}${row.viralRelative ? `乙 ${row.viralRelative}` : ''}`;
+    return chips ? `${chips}<div class="fine">${counts}</div>` : '<span style="color:var(--t3)">–</span>';
   }
   function matrix(O) {
     const rows = O.matrix || [];
@@ -31,10 +40,10 @@
       return `<div class="h1">矩阵</div><p class="lead">账号对照只读已经入库的公开快照。</p>
         <div class="panel"><div class="site-off empty" style="height:36vh">还没有观察账号。粉丝、发帖和浏览都空着，不会用 0 填上。</div></div>`;
     }
-    const body = rows.map(row => `<tr><td><b>@${esc(row.identity)}</b>${row.displayName ? `<div class="fine">${esc(row.displayName)}</div>` : ''}</td><td>${esc(row.group) || '<span style="color:var(--t3)">未分组</span>'}</td><td>${row.note ? esc(row.note) : '<span style="color:var(--t3)">未填写</span>'}</td><td class="n">${num(row.followers)}</td><td class="n">${delta(row.growth7)}</td><td class="n">${num(row.posts7)}</td><td class="n">${num(row.impressions7)}</td><td class="n">${num(row.engagementRate, row.engagementRate == null ? '' : '%')}</td><td>${sourceChip(row.source, row.stale)}</td><td>${stamp(row.dataTime || row.lastSuccess)}</td><td>${row.gap ? esc(row.gap) : '<span style="color:var(--t3)">–</span>'}</td></tr>`).join('');
-    return `<div class="h1">矩阵</div><p class="lead">空着的指标是未获取，不会用 0 填上。主页访问和链接点击不在这张表里。</p>
+    const body = rows.map(row => `<tr><td><a href="#/posts/${encodeURIComponent(row.identity)}"><b>@${esc(row.identity)}</b></a>${row.displayName ? `<div class="fine">${esc(row.displayName)}</div>` : ''}</td><td>${esc(row.group) || '<span style="color:var(--t3)">未分组</span>'}</td><td>${row.note ? esc(row.note) : '<span style="color:var(--t3)">未填写</span>'}</td><td class="n">${marked(row.followers, row)}</td><td class="n">${row.growth7 == null ? marked(null, row) : `${delta(row.growth7)}<div class="fine">${esc(sourceText(row.source, row.stale))} · ${when(row.dataTime)}</div>`}</td><td class="n">${marked(row.posts7, row)}</td><td class="n">${marked(row.impressions7, row)}</td><td class="n">${marked(row.engagementRate, row, row.engagementRate == null ? '' : '%')}</td><td>${viralCell(row)}</td><td>${sourceChip(row.source, row.stale)}</td><td>${stamp(row.dataTime || row.lastSuccess)}</td><td>${row.gap ? esc(row.gap) : '<span style="color:var(--t3)">–</span>'}</td></tr>`).join('');
+    return `<div class="h1">矩阵</div><p class="lead">空着的指标是未获取，不会用 0 填上。点账号看帖子明细。主页访问和链接点击不在这张表里。</p>
       ${sec('账号对照', `${rows.length} 个号 · 只读已有快照`)}
-      <div class="panel"><div class="tw"><table><thead><tr><th>账号</th><th>分组</th><th>人设备注</th><th class="n">粉丝</th><th class="n">近 7 天涨粉</th><th class="n">近 7 天发帖</th><th class="n">近 7 天浏览</th><th class="n">互动率</th><th>来源</th><th>数据时间</th><th>缺口</th></tr></thead><tbody>${body}</tbody></table></div></div>
+      <div class="panel"><div class="tw"><table><thead><tr><th>账号</th><th>分组</th><th>人设备注</th><th class="n">粉丝</th><th class="n">近 7 天涨粉</th><th class="n">近 7 天发帖</th><th class="n">近 7 天浏览</th><th class="n">互动率</th><th>爆款</th><th>来源</th><th>数据时间</th><th>缺口</th></tr></thead><tbody>${body}</tbody></table></div></div>
       ${sec('粉丝走势', '各号已有快照，至少两次才画线')}
       <div class="panel"><div class="chartbox" id="c-matrix"></div></div>`;
   }

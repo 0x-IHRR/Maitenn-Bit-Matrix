@@ -141,6 +141,7 @@ export function migrate(db) {
   addColumn(db, 'watchlist', 'backfill_until_id', 'TEXT');
   addColumn(db, 'watchlist', 'status_detail', 'TEXT');
   addColumn(db, 'runs', 'slot', 'TEXT');
+  addColumn(db, 'runs', 'slots', 'TEXT');
 }
 
 export function transaction(db, fn) {

@@ -316,9 +316,9 @@ export function ingestRun({ db, dataDir, runId, rawDir, plan, fetchedAt } = {}) 
       ON CONFLICT(conversation_id) DO UPDATE SET author_id=excluded.author_id, checked_at=excluded.checked_at`);
     for (const [conversationId, authorId] of roots) if (authorId) upsertRoot.run(conversationId, authorId, fetched);
     db.prepare('DELETE FROM runs WHERE run_id=?').run(resolved.run_id);
-    db.prepare(`INSERT INTO runs (run_id, source, lists, started_at, finished_at, calls, accounts_ok, accounts_failed, posts_seen, posts_kept, quota_day_left, status, note, slot)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
-      resolved.run_id, 'A', JSON.stringify(resolved.lists || []), resolved.generated_at, finished, rawRows.length, accountsOk, accountsFailed, postsSeen, postsKept, meta.quota?.day_left ?? resolved.quota?.day_left ?? null, pending.length ? 'partial' : status, JSON.stringify({ dropped, pending: pending.length }), resolved.slot,
+    db.prepare(`INSERT INTO runs (run_id, source, lists, started_at, finished_at, calls, accounts_ok, accounts_failed, posts_seen, posts_kept, quota_day_left, status, note, slot, slots)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+      resolved.run_id, 'A', JSON.stringify(resolved.lists || []), resolved.generated_at, finished, rawRows.length, accountsOk, accountsFailed, postsSeen, postsKept, meta.quota?.day_left ?? resolved.quota?.day_left ?? null, pending.length ? 'partial' : status, JSON.stringify({ dropped, pending: pending.length }), resolved.slot, JSON.stringify(resolved.slots || (resolved.slot ? [resolved.slot] : [])),
     );
   });
 

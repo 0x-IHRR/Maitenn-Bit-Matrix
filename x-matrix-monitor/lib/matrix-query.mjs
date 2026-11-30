@@ -1,5 +1,6 @@
 // 矩阵页读 L1：粉丝快照、近 7 天保留帖和最新指标。
 import { matrixRows } from './matrix-view.mjs';
+import { viralFlags } from './viral.mjs';
 
 const KEPT = ['original', 'quote', 'self_reply'];
 
@@ -75,11 +76,58 @@ export function loadMatrix(db, now = new Date()) {
       source: latest?.source || '',
       dataTime,
       gap: gapText(account),
-      stale: Boolean(dataTime) && age > limit * 3600e5,
+      stale: Boolean(dataTime) && age > limit * 3600e3,
       status: account.status,
     };
   });
-  return matrixRows(built, now);
+  const posts = loadPosts(db, now);
+  const counts = new Map();
+  for (const post of posts) {
+    const item = counts.get(post.handle) || { absolute: 0, relative: 0 };
+    if (post.viral?.absolute) item.absolute += 1;
+    if (post.viral?.relative) item.relative += 1;
+    counts.set(post.handle, item);
+  }
+  return matrixRows(built, now).map(row => ({
+    ...row,
+    viralAbsolute: counts.get(row.handle)?.absolute || 0,
+    viralRelative: counts.get(row.handle)?.relative || 0,
+  }));
+}
+
+export function loadPosts(db, now = new Date()) {
+  const since = new Date(now.getTime() - 28 * 864e5).toISOString();
+  const posts = db.prepare(`SELECT post_id, handle, kind, created_at, text, url FROM posts WHERE kind IN ('original','quote','self_reply') AND created_at>=? ORDER BY created_at DESC`).all(since);
+  const snaps = new Map();
+  for (const post of posts) snaps.set(post.post_id, db.prepare('SELECT * FROM post_snapshots WHERE post_id=? ORDER BY fetched_at DESC LIMIT 1').get(post.post_id) || null);
+  const byHandle = new Map();
+  for (const post of posts) {
+    const list = byHandle.get(post.handle) || [];
+    list.push(post);
+    byHandle.set(post.handle, list);
+  }
+  return posts.map(post => {
+    const snap = snaps.get(post.post_id);
+    const others = (byHandle.get(post.handle) || []).filter(item => item.post_id !== post.post_id).map(item => snaps.get(item.post_id)?.impressions).filter(value => value != null);
+    const impressions = snap ? snap.impressions : null;
+    return {
+      postId: post.post_id,
+      handle: post.handle,
+      kind: post.kind,
+      createdAt: post.created_at,
+      text: post.text || '',
+      url: post.url || '',
+      impressions,
+      likes: snap ? snap.likes : null,
+      reposts: snap ? snap.reposts : null,
+      replies: snap ? snap.replies : null,
+      quotes: snap ? snap.quotes : null,
+      bookmarks: snap ? snap.bookmarks : null,
+      source: snap?.source || '',
+      dataTime: snap?.fetched_at || null,
+      viral: viralFlags(impressions, others),
+    };
+  });
 }
 
 export { KEPT };

@@ -11,6 +11,7 @@ import { openDatabase } from './lib/db.mjs';
 import { buildPlan, readPlan, recordSkip, writePlan } from './lib/plan.mjs';
 import { ingestRun } from './lib/ingest.mjs';
 import { loadDemo } from './lib/demo.mjs';
+import { loadPagesDemo } from './lib/pages-demo.mjs';
 import { importSeed, seedIfNew, syncWatchlist } from './lib/watchlist.mjs';
 
 function commandOf(pid) {
@@ -279,6 +280,13 @@ if (isMain) {
     else if (command === 'plan') runPlan(flags);
     else if (command === 'ingest') runIngest(arg, flags);
     else if (command === 'load-demo') runDemo(flags);
+    else if (command === 'load-pages-demo') {
+      const cfg = resolveConfig({ dataDir: flags['data-dir'] });
+      assertSafeDataDir(cfg.dataDir, cfg.appRoot);
+      ensureLayout(cfg.dataDir);
+      loadPagesDemo(cfg.dataDir, flags.at ? new Date(flags.at) : new Date());
+      console.log('矩阵页、帖子明细和系统页的假数据已写入。');
+    }
     else if (command === 'import-seed') {
       const { db, cfg } = openConfigured({ ...flags, 'no-seed': true });
       try {

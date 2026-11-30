@@ -8,6 +8,31 @@ function vMatrix() {
   after = () => Editorial.drawMatrix(S);
   return Editorial.matrix(S);
 }
+function kindLabel(kind) {
+  return { original: '原创', quote: '引用', self_reply: '串推' }[kind] || kind || '未获取';
+}
+function vPosts(handle) {
+  const all = S.posts || [];
+  const posts = handle ? all.filter(post => post.handle === handle) : all;
+  const body = posts.map(post => `<tr>
+      <td><a href="#/posts/${encodeURIComponent(post.handle)}">@${esc(post.handle)}</a></td>
+      <td>${kindLabel(post.kind)}</td>
+      <td>${esc((post.text || '').slice(0, 42)) || '–'}</td>
+      <td>${viralChips(post.viral) || '<span style="color:var(--t3)">–</span>'}</td>
+      <td class="n">${metricCell(post.impressions, post.source, false, post.dataTime ? when(post.dataTime) : '')}</td>
+      <td class="n">${metricCell(post.likes, post.source, false, post.dataTime ? when(post.dataTime) : '')}</td>
+      <td class="n">${metricCell(post.reposts, post.source, false, post.dataTime ? when(post.dataTime) : '')}</td>
+      <td class="n">${metricCell(post.replies, post.source, false, post.dataTime ? when(post.dataTime) : '')}</td>
+      <td class="n">${metricCell(post.quotes, post.source, false, post.dataTime ? when(post.dataTime) : '')}</td>
+      <td class="n">${metricCell(post.bookmarks, post.source, false, post.dataTime ? when(post.dataTime) : '')}</td>
+      <td>${sourceText(post.source, false)}</td>
+      <td>${post.dataTime ? when(post.dataTime) : '未获取'}</td>
+    </tr>`).join('') || '<tr><td colspan="12"><div class="empty" style="height:24vh">还没有帖子。</div></td></tr>';
+  return `<div class="h1">帖子明细</div><p class="lead">${handle ? `@${esc(handle)} 的保留帖。` : '全部保留帖。'}浏览没取到就写未获取，不填 0。爆款两种口径都标出来。</p>
+    ${sec(handle ? `@${esc(handle)}` : '全部账号', `<a href="#/matrix">返回矩阵</a>`)}
+    <div class="panel"><div class="tw"><table><thead><tr><th>账号</th><th>类型</th><th>正文</th><th>爆款</th><th class="n">浏览</th><th class="n">赞</th><th class="n">转</th><th class="n">评</th><th class="n">引用</th><th class="n">收藏</th><th>来源</th><th>数据时间</th></tr></thead><tbody>${body}</tbody></table></div>
+    <p class="fine">爆款(>20万)：浏览超过 20 万。爆款(相对中位数)：至少达到该号 28 天中位数的 5 倍，并且不少于 5000。</p></div>`;
+}
 function vTraffic() {
   return `<div class="h1">流量</div><p class="lead">日报、周报、月报还没生成。这一步只把页面放出来，不拉数，也不重算。</p>
     <div class="grid g4">${tile('发帖', '–', '尚无数据')}${tile('浏览', '–', '尚无数据')}${tile('互动', '–', '尚无数据')}${tile('涨粉', '–', '尚无数据')}</div>
@@ -71,17 +96,31 @@ async function postWatch(payload) {
 }
 function vSystem() {
   const tunnel = S.tunnel || {};
+  const quota = S.quota || {};
   const base = tunnel.base ? esc(tunnel.base) : '还没有。在云端电脑上跑 ensure-server 之后，这里显示不含密钥的基址';
-  const updated = tunnel.at ? `${when(tunnel.at)}（上海时间）` : '–';
+  const updated = tunnel.at ? `${when(tunnel.at)}（上海时间）` : '未获取';
+  const runs = S.runs || [];
+  const dead = S.dead || [];
+  const conflicts = S.conflicts || [];
+  const src = S.sources || {};
+  const runRows = runs.map(run => `<div class="prow pl-row"><span class="st-chip ${run.status === 'ok' ? 'published' : run.status === 'partial' ? 'awaiting_user' : 'failed'}"><i>${esc((run.status || '?').slice(0, 1))}</i>${esc(run.status || '未获取')}</span><span>${esc(run.run_id)} · 调用 ${run.calls == null ? '未获取' : fmt(run.calls)} · 保留 ${run.posts_kept == null ? '未获取' : fmt(run.posts_kept)} · ${run.started_at ? when(run.started_at) : '未获取'}</span></div>`).join('') || '<div class="empty" style="height:12vh">还没有运行记录</div>';
+  const deadRows = dead.map(account => `<div class="prow pl-row"><span class="st-chip failed"><i>!</i>${esc(account.status)}</span><span>@${esc(account.handle)} · ${esc(account.detail || account.list || '')}</span></div>`).join('') || '<div class="empty" style="height:8vh">没有失效账号</div>';
+  const conflictRows = conflicts.map(name => `<div class="prow pl-row"><span class="st-chip awaiting_user"><i>!</i>冲突</span><span>${esc(name)}</span></div>`).join('') || '<div class="fine">没有冲突副本</div>';
   return `<div class="h1">系统</div><p class="lead">只读公开数据。不发帖，不点赞、关注、评论、转发或私信。</p>
     ${healthNotices(S.health || {})}
-    <div class="grid g4">${tile('数据源 A', '未运行', '公开接口')}${tile('数据源 B', '未启用', '备用 CLI，只能手动')}${tile('数据源 C', '无缓存', '没有新数据时显示上次结果')}${tile('额度', '–', '拉数从下一步开始')}</div>
+    <div class="grid g4">${tile('今日已用', quota.dayUsed == null ? '未获取' : fmt(quota.dayUsed), `上限 ${fmt(quota.dayCap)} · 留给其他任务 ${fmt(quota.reserve)}`)}${tile('今日剩余', metricText(quota.dayLeft), '来自 quota.json，没有文件就是未获取')}${tile('本分钟剩余', metricText(quota.minuteLeft), `上限 ${fmt(quota.minuteCap)}`)}${tile('失效账号', fmt(dead.length), '封禁、查无此人或已失效')}</div>
     ${sec('数据源', 'A 公开接口 · B 备用 CLI · C 缓存')}
     <div class="panel">
-      <div class="prow pl-row"><span class="st-chip idle"><i>A</i>未运行</span><span>公开接口。这一步不拉数。</span></div>
-      <div class="prow pl-row"><span class="st-chip idle"><i>B</i>未启用</span><span>备用 CLI。只能手动，这一步没有接上。</span></div>
-      <div class="prow pl-row"><span class="st-chip idle"><i>C</i>无缓存</span><span>没有成功数据时显示最近一次缓存。现在还没有。</span></div>
+      <div class="prow pl-row"><span class="light ${src.A?.state || 'warn'}">${esc(src.A?.label || '数据源 A')}</span><span>公开接口。矩阵每天 09:30 和 21:30，对标每天 10:00，上海时间。</span></div>
+      <div class="prow pl-row"><span class="light ${src.B?.state || 'warn'}">${esc(src.B?.label || '数据源 B')}</span><span>备用 CLI。只能手动，这一步没有接上。</span></div>
+      <div class="prow pl-row"><span class="light ${src.C?.state || 'warn'}">${esc(src.C?.label || '数据源 C')}</span><span>矩阵超过 18 小时、对标超过 36 小时，来源显示为 C 缓存。</span></div>
     </div>
+    ${sec('最近运行', `${runs.length} 条`)}
+    <div class="panel">${runRows}</div>
+    ${sec('失效账号', `${dead.length} 个`)}
+    <div class="panel">${deadRows}</div>
+    ${sec('冲突副本', conflicts.length ? `${conflicts.length} 份` : '没有')}
+    <div class="panel">${conflictRows}</div>
     ${sec('数据提醒', '当前临时网址')}
     <div class="panel">
       <dl class="kv">
@@ -90,20 +129,20 @@ function vSystem() {
         <dt>主页访问</dt><dd>公开数据不可得</dd>
         <dt>链接点击</dt><dd>公开数据不可得</dd>
         <dt>转化</dt><dd>先不做，字段保留</dd>
+        <dt>额度上限</dt><dd>每天 ${fmt(quota.dayCap)} 次，每分钟 ${fmt(quota.minuteCap)} 次，调用间隔 3 秒</dd>
       </dl>
       <p class="fine">快速隧道的主机名在重启后会变。新的带密钥链接写在数据目录的 public-url.txt，由值守的人私下发送，不发到群里。本页只显示不含密钥的基址。</p>
-    </div>
-    ${sec('最近运行', '还没有拉数')}
-    <div class="panel"><div class="empty" style="height:16vh">还没有运行记录</div></div>`;
+    </div>`;
 }
 
 function render() {
   const hash = location.hash || '#/matrix';
-  const key = hash.slice(2).split('/')[0] || 'matrix';
-  const views = { matrix: vMatrix, traffic: vTraffic, watchlist: vWatchlist, system: vSystem };
+  const parts = hash.slice(2).split('/');
+  const key = parts[0] || 'matrix';
+  const views = { matrix: vMatrix, traffic: vTraffic, watchlist: vWatchlist, system: vSystem, posts: () => vPosts(parts[1] ? decodeURIComponent(parts[1]) : '') };
   const view = views[key] || vMatrix;
   after = () => {};
-  $('#app').innerHTML = topbar(S, views[key] ? key : 'matrix') + view();
+  $('#app').innerHTML = topbar(S, key === 'posts' ? 'matrix' : (views[key] ? key : 'matrix')) + view();
   after();
 }
 async function load() {

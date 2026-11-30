@@ -8,7 +8,9 @@ import { openDatabase } from './lib/db.mjs';
 import { COOKIE_NAME, cookieHeader, ensureAccessKey, keyEqual, readCookie } from './lib/auth.mjs';
 import { requestAllowed } from './lib/guard.mjs';
 import { readTunnel } from './lib/tunnel.mjs';
-import { loadMatrix } from './lib/matrix-query.mjs';
+import { loadMatrix, loadPosts } from './lib/matrix-query.mjs';
+import { LIMITS } from './lib/plan.mjs';
+import { shanghaiDate } from './lib/dates.mjs';
 import { healthIssues } from './lib/review.mjs';
 import { applyWatchAction, readNotices, seedIfNew, syncWatchlist } from './lib/watchlist.mjs';
 
@@ -47,6 +49,7 @@ const STATIC_FILES = {
   '/static/mt.js': ['web/mt.js', 'text/javascript; charset=utf-8'],
   '/static/editorial.js': ['web/editorial.js', 'text/javascript; charset=utf-8'],
   '/static/app.js': ['web/app.js', 'text/javascript; charset=utf-8'],
+  '/static/metrics.js': ['web/metrics.js', 'text/javascript; charset=utf-8'],
   '/static/icon-180.png': ['web/icon-180.png', 'image/png'],
   '/static/icon-512.png': ['web/icon-512.png', 'image/png'],
   '/static/x.svg': ['web/logos/x.svg', 'image/svg+xml'],
@@ -83,7 +86,16 @@ function statusBody(dataDir, db) {
     },
     tunnel: { base: tunnel.base, at: tunnel.at },
     unavailable: ['主页访问', '链接点击'],
-    runs: db.prepare('SELECT run_id, source, status, started_at, posts_kept, accounts_ok, accounts_failed FROM runs ORDER BY started_at DESC LIMIT 8').all(),
+    runs: db.prepare('SELECT run_id, source, lists, status, started_at, finished_at, calls, posts_kept, accounts_ok, accounts_failed, quota_day_left, note, slot FROM runs ORDER BY started_at DESC LIMIT 8').all(),
+    posts: loadPosts(db, now),
+    quota: quotaView(db, dataDir, now),
+    conflicts: conflictFiles(dataDir),
+    dead: listed.filter(account => ['dead', 'suspended', 'not_found'].includes(account.status)).map(account => ({
+      handle: account.handle,
+      status: account.status,
+      detail: account.status_detail || '',
+      list: account.list,
+    })),
     watchlist: listed.map(account => ({
       handle: account.handle,
       list: account.list,
@@ -96,6 +108,27 @@ function statusBody(dataDir, db) {
     })),
     matrix,
     health: { issues },
+  };
+}
+
+function conflictFiles(dataDir) {
+  try { return fs.readdirSync(dataDir).filter(name => name.startsWith('watchlist.conflict-') && name.endsWith('.csv')).sort(); }
+  catch { return []; }
+}
+
+function quotaView(db, dataDir, now) {
+  const day = shanghaiDate(now);
+  const runs = db.prepare(`SELECT calls, started_at, status FROM runs`).all();
+  const used = runs.filter(run => run.started_at && shanghaiDate(run.started_at) === day && ['ok', 'partial'].includes(run.status)).reduce((sum, run) => sum + (run.calls || 0), 0);
+  let saved = {};
+  try { saved = JSON.parse(fs.readFileSync(path.join(dataDir, 'quota.json'), 'utf8')); } catch { /* 还没有额度文件 */ }
+  return {
+    dayCap: LIMITS.dayCap,
+    minuteCap: LIMITS.minuteCap,
+    reserve: LIMITS.reserve,
+    dayUsed: used,
+    dayLeft: saved.day_left ?? null,
+    minuteLeft: saved.minute_left ?? null,
   };
 }
 
