@@ -3,21 +3,14 @@ function metricText(value) {
   if (value == null || value === '') return '未获取';
   return Number(value).toLocaleString('zh-CN');
 }
-function sourceText(source, stale) {
-  if (source === 'legacy') return '历史导入';
-  if (stale) return 'C 缓存';
-  if (source === 'A') return 'A 公开接口';
-  if (source === 'B') return 'B 备用 CLI';
-  return '未获取';
-}
 function viralChips(flags) {
-  const chips = [];
-  if (flags?.absolute) chips.push('<span class="st-chip failed" title="浏览超过 20 万"><i>甲</i>爆款(>20万)</span>');
-  if (flags?.relative) chips.push('<span class="st-chip awaiting_user" title="至少达到本号 28 天中位数的 5 倍，并且不少于 5000"><i>乙</i>爆款(相对中位数)</span>');
-  return chips.join(' ');
+  const value = flags?.absolute;
+  const count = value === true ? 1 : (typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0);
+  if (count <= 0) return '';
+  const text = typeof value === 'number' ? `爆款 ${Math.round(count).toLocaleString('zh-CN')}` : '爆款';
+  return `<span class="st-chip failed">${text}</span>`;
 }
-function metricCell(value, source, stale, timeHtml) {
+function metricCell(value, timeHtml = '') {
   const shown = value == null || value === '' ? '<span style="color:var(--t3)">未获取</span>' : esc(Number(value).toLocaleString('zh-CN'));
-  const when = timeHtml ? ` · ${timeHtml}` : '';
-  return `${shown}<div class="fine">${esc(sourceText(source, stale))}${when}</div>`;
+  return timeHtml ? `${shown}<div class="fine">${timeHtml}</div>` : shown;
 }

@@ -1,4 +1,4 @@
-// 从麦田 mt.js 复制的公共函数。导航换成矩阵 / 流量 / 名单 / 系统；灯换成数据源 A/B/C；Logo 只留 X。
+// 从麦田 mt.js 复制的公共函数。导航是矩阵 / 流量 / 名单 / 系统。
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmt = (n) => n == null ? '–' : Math.round(n).toLocaleString('en-US');
@@ -31,7 +31,7 @@ function healthLight(h) {
 function healthNotices(h) {
   const issues = h.issues || [];
   if (!issues.length) return '';
-  return `<div class="panel" id="data-notices"><div class="ph"><h3>数据提醒</h3><span class="note">基础数据与后台指标分别记录</span></div>${[['bad', '需处理', 'failed'], ['warn', '部分数据', 'awaiting_user']].map(([level, label, chipState]) => {
+  return `<div class="panel" id="data-notices"><div class="ph"><h3>数据提醒</h3></div>${[['bad', '需处理', 'failed'], ['warn', '部分数据', 'awaiting_user']].map(([level, label, chipState]) => {
     const rows = issues.filter(i => i.level === level);
     return rows.length ? `<details ${level === 'bad' ? 'open' : ''}><summary><b>${label}</b><span>${rows.length} 项</span></summary>${rows.map(issue => `<div class="prow" role="${level === 'bad' ? 'alert' : 'status'}"><span class="st-chip ${chipState}"><i>${level === 'bad' ? '!' : 'i'}</i>${level === 'bad' ? '待处理' : '提示'}</span><span>${esc(issue.text)}</span></div>`).join('')}</details>` : '';
   }).join('')}</div>`;
@@ -42,15 +42,9 @@ function topbar(O, on) {
   const week = weekName[new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Shanghai', weekday: 'short' }).format(now)] || '';
   const parts = shanghaiParts(now);
   const pick = (type) => parts.find(item => item.type === type).value;
-  const sources = O.sources || {};
-  const lights = [['A', '数据源 A 未运行'], ['B', '数据源 B 未启用'], ['C', '数据源 C 无缓存']].map(([key, fallback]) => {
-    const item = sources[key] || {};
-    const state = item.state === 'ok' ? 'ok' : item.state === 'bad' ? 'bad' : 'warn';
-    return `<span class="light ${state}">${esc(item.label || fallback)}</span>`;
-  }).join('');
   const nav = [['#/matrix', '矩阵', 'matrix'], ['#/traffic', '流量', 'traffic'], ['#/watchlist', '名单', 'watchlist'], ['#/system', '系统', 'system']];
-  return `<div class="top"><a class="logo" href="#/matrix">X 矩阵数据监控</a><div class="tag">只读公开数据</div><div class="nav">${nav.map(([href, text, key]) => `<a class="${key === on ? 'on' : ''}" href="${href}">${text}</a>`).join('')}</div>
-    <div class="lights">${lights}${healthLight(O.health || {})}</div>
+  return `<div class="top"><a class="logo" href="#/matrix">X 矩阵数据监控</a><div class="nav">${nav.map(([href, text, key]) => `<a class="${key === on ? 'on' : ''}" href="${href}">${text}</a>`).join('')}</div>
+    <div class="lights">${healthLight(O.health || {})}</div>
     <div class="clock"><small>${Number(pick('month'))}/${Number(pick('day'))} 周${week}</small>${pick('hour')}:${pick('minute')}</div>
     </div>`;
 }
@@ -74,7 +68,7 @@ function drawCols(el, rows, unit = '') {
 function drawLines(el, series) {
   const w = el.clientWidth, h = el.clientHeight; let all = series.flatMap(s => s.pts); if (w < 60 || h < 60) return;
   series = series.filter(s => s.pts.length >= 2); const span = all.length ? Math.max(...all.map(p => p[0])) - Math.min(...all.map(p => p[0])) : 0;
-  if (!series.length || span < 3600e3) { el.innerHTML = '<div class="empty">采样还不够，攒到两次以上（间隔几小时）这里会画出走势</div>'; return; }
+  if (!series.length || span < 3600e3) { el.innerHTML = ''; return; }
   all.length = 0; all.push(...series.flatMap(s => s.pts));
   const L = 52, R = 70, T = 14, B = 22, x0 = Math.min(...all.map(p => p[0])), x1 = Math.max(...all.map(p => p[0])), top = niceMax(Math.max(...all.map(p => p[1]), 1));
   const X = (t) => L + (t - x0) / (x1 - x0) * (w - L - R), Y = (v) => T + (h - T - B) - v / top * (h - T - B);

@@ -52,6 +52,6 @@ export function loadPagesDemo(dataDir, now = new Date()) {
   );
   fs.writeFileSync(path.join(dataDir, 'quota.json'), `${JSON.stringify({ day_left: 860, minute_left: 18, updated_at: now.toISOString() }, null, 2)}\n`);
   fs.writeFileSync(path.join(dataDir, 'watchlist.conflict-20261130T120000Z.csv'), 'handle,list,group,display_name,enabled,note\r\nconflicted,matrix,真人,,1,文件里的改动\r\n');
-  fs.writeFileSync(path.join(dataDir, 'notices.json'), `${JSON.stringify([{ level: 'warn', code: 'watchlist-conflict', text: '名单 CSV 和页面同时改过，已按数据库为准。另一份改动在 watchlist.conflict-20261130T120000Z.csv' }], null, 2)}\n`);
+  fs.writeFileSync(path.join(dataDir, 'notices.json'), `${JSON.stringify([{ level: 'warn', code: 'watchlist-conflict', text: '名单和页面同时改过，已按数据库为准。' }], null, 2)}\n`);
   db.close();
 }

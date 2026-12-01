@@ -124,12 +124,12 @@ export function normalizeEntry(input, db, { allowExisting = false } = {}) {
   const handle = normalizeHandle(String(input.handle || '').replace(/\s+/g, ''));
   if (!handle) return { error: '账号只能是字母、数字和下划线，最长 15 位' };
   const list = String(input.list || '').trim();
-  if (list !== 'matrix' && list !== 'benchmark') return { error: '名单只能是 matrix 或 benchmark' };
+  if (list !== 'matrix' && list !== 'benchmark') return { error: '名单填写不对' };
   const existing = db.prepare('SELECT handle, status FROM watchlist WHERE handle=?').get(handle);
   if (existing && !allowExisting && existing.status !== 'removed') return { error: '这个账号已经在名单里' };
   const enabled = input.enabled === 0 || input.enabled === '0' || input.enabled === false ? 0 : 1;
   if (list === 'benchmark' && enabled) {
-    if (benchmarkCount(db, handle) >= BENCHMARK_CAP) return { error: '对标号最多 120 个，再加额度会不够' };
+    if (benchmarkCount(db, handle) >= BENCHMARK_CAP) return { error: '对标号已满，不能再加' };
   }
   return {
     handle,
@@ -173,7 +173,7 @@ export function setEnabled(db, dataDir, handle, enabled, by = 'page') {
   if (row.status === 'removed') throw new Error('已移出的账号要重新添加');
   const next = enabled ? 1 : 0;
   if (next && row.list === 'benchmark' && !row.enabled && benchmarkCount(db, row.handle) >= BENCHMARK_CAP) {
-    throw new Error('对标号最多 120 个，再加额度会不够');
+    throw new Error('对标号已满，不能再加');
   }
   transaction(db, () => {
     db.prepare(`UPDATE watchlist SET enabled=?, updated_at=?, updated_by=? WHERE handle=?`).run(next, now, by, row.handle);
@@ -252,7 +252,7 @@ export function syncWatchlist(db, dataDir) {
     const conflict = path.join(dataDir, `watchlist.conflict-${stampName}.csv`);
     fs.writeFileSync(conflict, text);
     exportCsv(db, dataDir);
-    addNotice(dataDir, { level: 'warn', code: 'watchlist-conflict', text: `名单 CSV 和页面同时改过，已按数据库为准。另一份改动在 ${path.basename(conflict)}` });
+    addNotice(dataDir, { level: 'warn', code: 'watchlist-conflict', text: '名单和页面同时改过，已按数据库为准。' });
     return { action: 'conflict', file: conflict };
   }
   const applied = applyCsvText(db, text);

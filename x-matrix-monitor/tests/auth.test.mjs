@@ -34,6 +34,8 @@ test('不带密钥或密钥不对时一律拒绝', async () => {
     const bare = await raw(port, '/', { host });
     assert.equal(bare.status, 401);
     assert.match(bare.body, /需要访问口令/);
+    assert.doesNotMatch(bare.body, /这个页面不公开/);
+    assert.doesNotMatch(bare.body, /\?key=/);
     assert.match(String(bare.headers['x-robots-tag']), /noindex/);
     assert.equal(bare.body.includes(key), false);
 
@@ -89,6 +91,9 @@ test('带对的密钥会下发 cookie，之后才能打开空页面', async () =
     const script = await raw(port, '/static/editorial.js', { host, cookie: `xm_key=${key}` });
     assert.equal(script.status, 200);
     assert.match(script.body, /还没有观察账号/);
+    assert.doesNotMatch(script.body, /不会用 0/);
+    assert.doesNotMatch(script.body, /只读已有快照/);
+    assert.doesNotMatch(script.body, /采样还不够/);
 
     const write = await raw(port, '/api/status', { host, cookie: `xm_key=${key}` }, 'POST');
     assert.equal(write.status, 405);
