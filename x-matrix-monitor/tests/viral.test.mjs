@@ -6,6 +6,7 @@ import vm from 'node:vm';
 import test from 'node:test';
 import { openDatabase } from '../lib/db.mjs';
 import { loadMatrix, loadPosts } from '../lib/matrix-query.mjs';
+import { buildReport } from '../lib/reports.mjs';
 import { metricText, viralFlags } from '../lib/viral.mjs';
 
 test('爆款两条口径：超过 20 万，或至少 5 倍中位数且不少于 5000', () => {
@@ -32,25 +33,23 @@ test('没取到的数显示未获取，不写成 0', () => {
   assert.equal(context.metricText(null), '未获取');
   assert.equal(context.metricCell(null), '<span style="color:var(--t3)">未获取</span>');
   assert.equal(context.metricCell(0, '1/2 03:04'), '0<div class="fine">1/2 03:04</div>');
-  const chips = context.viralChips({ absolute: true, relative: true });
-  assert.equal(chips, '<span class="st-chip failed">爆款</span>');
-  assert.equal(chips.includes('甲'), false);
-  assert.equal(chips.includes('乙'), false);
-  assert.equal(chips.includes('title='), false);
-  assert.equal(context.sourceText, undefined);
+  const chip = (views, others = []) => context.viralChips(viralFlags(views, others));
+  assert.equal(chip(9170, [530]), '');
+  assert.equal(chip(200000, [1000]), '');
+  assert.equal(chip(200001, [1000]), '<span class="st-chip failed">爆款</span>');
+  assert.equal(chip(110491, []), '');
+  assert.equal(chip(110491, [15195, 9402]), '');
+  assert.equal(context.viralChips({ absolute: 0, relative: 4 }), '');
+  assert.equal(context.viralChips({ absolute: false, relative: true }), '');
   assert.equal(context.viralChips({ absolute: 0, relative: 0 }), '');
-  assert.equal(context.viralChips({ absolute: false, relative: false }), '');
-  assert.equal(context.viralChips({ absolute: 0, relative: 4 }), '<span class="st-chip awaiting_user">爆款 4</span>');
-  assert.equal(context.viralChips({ absolute: 5, relative: 0 }), '<span class="st-chip failed">爆款 5</span>');
-  assert.equal(context.viralChips({ absolute: true, relative: false }), '<span class="st-chip failed">爆款</span>');
-  const same = context.viralChips({ absolute: 2, relative: 2 });
-  assert.equal(same, '<span class="st-chip failed">爆款 2</span>');
-  assert.equal((same.match(/爆款/g) || []).length, 1);
-  const different = context.viralChips({ absolute: 1, relative: 3 });
-  assert.equal(different, '<span class="st-chip failed">爆款 1</span> <span class="st-chip awaiting_user">爆款 3</span>');
-  assert.match(different, /爆款 1/);
-  assert.match(different, /爆款 3/);
-  assert.doesNotMatch(different, /爆款 0/);
+  assert.equal(context.viralChips({ absolute: 3, relative: 9 }), '<span class="st-chip failed">爆款 3</span>');
+  const shown = context.viralChips({ absolute: true, relative: true });
+  assert.equal(shown, '<span class="st-chip failed">爆款</span>');
+  assert.equal(shown.includes('甲'), false);
+  assert.equal(shown.includes('乙'), false);
+  assert.equal(shown.includes('title='), false);
+  assert.equal(shown.includes('awaiting_user'), false);
+  assert.equal(context.sourceText, undefined);
 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'xm-viral-'));
   const db = openDatabase(path.join(dir, 'monitor.db'));
@@ -63,6 +62,54 @@ test('没取到的数显示未获取，不写成 0', () => {
     assert.equal(post.likes, null);
     assert.equal(metricText(post.impressions), '未获取');
     assert.deepEqual(post.viral, { absolute: false, relative: false });
+  } finally { db.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('周报和帖子明细的爆款徽章只数超过 20 万', () => {
+  const code = fs.readFileSync(new URL('../web/metrics.js', import.meta.url), 'utf8');
+  const context = { esc: (value) => String(value) };
+  vm.createContext(context);
+  vm.runInContext(code, context);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'xm-badge-'));
+  const db = openDatabase(path.join(dir, 'monitor.db'));
+  const now = new Date('2026-11-30T06:00:00.000Z');
+  const when = '2026-11-29T04:00:00.000Z';
+  const addAccount = db.prepare(`INSERT INTO watchlist (handle, list, "group", display_name, enabled, status, updated_at, updated_by) VALUES (?, 'matrix', '短剧', '', 1, 'ok', ?, 'test')`);
+  const addPost = db.prepare(`INSERT INTO posts (post_id, handle, kind, created_at, text, url, first_seen, last_fetched) VALUES (?,?, 'original', ?, ?, ?, ?, ?)`);
+  const addSnap = db.prepare(`INSERT INTO post_snapshots (post_id, run_id, source, fetched_at, impressions, likes) VALUES (?, 'r', 'A', ?, ?, 1)`);
+  const write = (handle, views) => {
+    views.forEach((value, index) => {
+      const id = `${handle}-${index}`;
+      addPost.run(id, handle, when, id, `https://x.com/${handle}/status/${id}`, when, when);
+      addSnap.run(id, when, value);
+    });
+  };
+  try {
+    for (const handle of ['pair', 'exact', 'over', 'lone', 'trio']) addAccount.run(handle, now.toISOString());
+    write('pair', [9170, 530]);
+    write('exact', [200000]);
+    write('over', [200001]);
+    write('lone', [110491]);
+    write('trio', [110491, 15195, 9402]);
+    const week = buildReport(db, 'week', now);
+    const badge = (handle) => {
+      const row = week.rows.find(item => item.handle === handle);
+      return context.viralChips({ absolute: row.viralAbsolute, relative: row.viralRelative });
+    };
+    assert.equal(week.rows.find(row => row.handle === 'pair').viralRelative > 0, true);
+    assert.equal(week.rows.find(row => row.handle === 'trio').viralRelative > 0, true);
+    assert.equal(badge('pair'), '');
+    assert.equal(badge('exact'), '');
+    assert.equal(badge('lone'), '');
+    assert.equal(badge('trio'), '');
+    assert.equal(badge('over'), '<span class="st-chip failed">爆款 1</span>');
+    assert.equal(context.viralChips({ absolute: 0, relative: week.viralRelative }), '');
+    assert.equal(context.viralChips({ absolute: week.viralAbsolute, relative: week.viralRelative }), '<span class="st-chip failed">爆款 1</span>');
+    const posts = new Map(loadPosts(db, now).map(post => [post.impressions, post]));
+    assert.equal(context.viralChips(posts.get(9170).viral), '');
+    assert.equal(context.viralChips(posts.get(200000).viral), '');
+    assert.equal(context.viralChips(posts.get(200001).viral), '<span class="st-chip failed">爆款</span>');
+    assert.equal(context.viralChips(posts.get(110491).viral), '');
   } finally { db.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
