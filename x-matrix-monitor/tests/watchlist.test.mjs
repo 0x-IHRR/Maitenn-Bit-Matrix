@@ -39,6 +39,7 @@ test('页面可以添加、停用和移出，历史帖还在', () => {
     assert.equal(db.prepare(`SELECT list FROM watchlist WHERE handle='beta'`).get().list, 'benchmark');
     assert.throws(() => addAccount(db, dir, { handle: 'alpha_1', list: 'matrix' }), /已经在名单里/);
     assert.throws(() => addAccount(db, dir, { handle: 'bad-handle', list: 'matrix' }), /字母/);
+    assert.throws(() => addAccount(db, dir, { handle: 'gamma', list: 'other' }), /名单填写不对/);
     setEnabled(db, dir, 'beta', false);
     assert.equal(db.prepare(`SELECT enabled FROM watchlist WHERE handle='beta'`).get().enabled, 0);
     assert.match(fs.readFileSync(path.join(dir, 'watchlist.csv'), 'utf8'), /beta,benchmark,对标-甲,,0,/);
@@ -58,7 +59,7 @@ test('对标号超过 120 个会被拒绝', () => {
   const db = openDatabase(path.join(dir, 'monitor.db'));
   try {
     for (let index = 0; index < 120; index += 1) addAccount(db, dir, { handle: `b${index}`, list: 'benchmark', group: '对标' });
-    assert.throws(() => addAccount(db, dir, { handle: 'bextra', list: 'benchmark' }), /120/);
+    assert.throws(() => addAccount(db, dir, { handle: 'bextra', list: 'benchmark' }), /对标号已满，不能再加/);
     addAccount(db, dir, { handle: 'stillmatrix', list: 'matrix', group: '真人' });
     assert.equal(db.prepare(`SELECT handle FROM watchlist WHERE handle='stillmatrix'`).get().handle, 'stillmatrix');
   } finally { db.close(); fs.rmSync(dir, { recursive: true, force: true }); }
@@ -85,7 +86,11 @@ test('CSV 改动能导回数据库，两边一起改时以数据库为准', () =
     assert.equal(db.prepare(`SELECT handle FROM watchlist WHERE handle='onlycsv'`).get(), undefined);
     assert.equal(db.prepare(`SELECT note FROM watchlist WHERE handle='alpha'`).get().note, '页面改的');
     assert.notEqual(stamp, '2099-01-01T00:00:00.000Z');
-    assert.equal(readNotices(dir).some(item => item.code === 'watchlist-conflict'), true);
+    const notice = readNotices(dir).find(item => item.code === 'watchlist-conflict');
+    assert.ok(notice);
+    assert.match(notice.text, /名单和页面同时改过，已按数据库为准/);
+    assert.doesNotMatch(notice.text, /csv/i);
+    assert.doesNotMatch(notice.text, /watchlist\.conflict/);
   } finally { db.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
 

@@ -33,15 +33,12 @@ const REJECT_HTML = `<!doctype html>
 <style>
   body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#f5f5f7;color:#1d1d1f;font:15px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",sans-serif}
   .panel{width:min(440px,calc(100% - 32px));background:#fff;border-radius:20px;box-shadow:0 1px 2px rgba(0,0,0,.04),0 6px 20px rgba(0,0,0,.05);padding:28px 32px}
-  h1{margin:0 0 8px;font-size:22px;font-weight:600}
-  p{margin:0;color:#6e6e73}
-  code{color:#1d1d1f}
+  h1{margin:0;font-size:22px;font-weight:600}
 </style>
 </head>
 <body>
   <div class="panel">
     <h1>需要访问口令</h1>
-    <p>这个页面不公开。请用带 <code>?key=</code> 的完整链接打开一次。没有口令，或口令不对，都不能进入。</p>
   </div>
 </body>
 </html>`;
