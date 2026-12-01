@@ -23,7 +23,7 @@
     return time ? `${body}<div class="fine">${time}</div>` : body;
   }
   function viralCell(row) {
-    return viralChips({ absolute: row.viralAbsolute > 0, relative: row.viralRelative > 0 }) || '<span style="color:var(--t3)">–</span>';
+    return viralChips({ absolute: row.viralAbsolute, relative: row.viralRelative });
   }
   function matrix(O) {
     const rows = O.matrix || [];

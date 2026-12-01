@@ -19,7 +19,7 @@ function vPosts(handle) {
       <td><a href="#/posts/${encodeURIComponent(post.handle)}">@${esc(post.handle)}</a></td>
       <td>${kindLabel(post.kind)}</td>
       <td>${esc((post.text || '').slice(0, 42)) || '–'}</td>
-      <td>${viralChips(post.viral) || '<span style="color:var(--t3)">–</span>'}</td>
+      <td>${viralChips(post.viral)}</td>
       <td class="n">${metricCell(post.impressions, post.dataTime ? when(post.dataTime) : '')}</td>
       <td class="n">${metricCell(post.likes, post.dataTime ? when(post.dataTime) : '')}</td>
       <td class="n">${metricCell(post.reposts, post.dataTime ? when(post.dataTime) : '')}</td>
@@ -63,14 +63,14 @@ function vTraffic() {
       <td class="n">${metricCell(row.impressions)}</td>
       <td class="n">${row.engagementRate == null ? '<span style="color:var(--t3)">未获取</span>' : `${esc(row.engagementRate)}%`}</td>
       <td>${row.top?.url ? `<a href="${esc(row.top.url)}">${esc(row.top.url)}</a><div class="fine">浏览 ${metricText(row.top.impressions)} · 赞 ${metricText(row.top.likes)} · 转 ${metricText(row.top.reposts)} · 评 ${metricText(row.top.replies)} · 藏 ${metricText(row.top.bookmarks)}</div>` : '<span style="color:var(--t3)">未获取</span>'}</td>
-      <td>${viralChips({ absolute: row.viralAbsolute > 0, relative: row.viralRelative > 0 }) || '<span style="color:var(--t3)">–</span>'}</td>
+      <td>${viralChips({ absolute: row.viralAbsolute, relative: row.viralRelative })}</td>
       ${report.kind === 'day' ? '' : `<td class="n">${row.median == null ? '<span style="color:var(--t3)">未获取</span>' : esc(Number(row.median).toLocaleString('zh-CN'))}</td>`}
     </tr>`).join('') || '<tr><td colspan="9"><div class="empty" style="height:16vh">这个周期没有在观察的号。</div></td></tr>';
   const medianHead = report.kind === 'day' ? '' : '<th class="n">浏览中位数</th>';
   const medianNote = report.kind !== 'day' && report.median != null ? `<p class="fine">每帖浏览中位数 ${Number(report.median).toLocaleString('zh-CN')}。</p>` : '';
   return `<div class="h1">${reportName(report.kind)}</div><p class="lead">${esc(report.label)}</p>
     <div class="grid g4">${tile('在线 / 失效', `${fmt(report.accountsOnline)} / ${fmt(report.accountsDead)}`)}${tile('发帖', fmt(report.posts), `原创 ${fmt(report.kinds.original)} · 引用 ${fmt(report.kinds.quote)} · 串推 ${fmt(report.kinds.self_reply)}`)}${tile('浏览', metricText(report.impressions), compareText(report))}${tile('涨粉', growthText(report.growth), `粉丝 ${metricText(report.followers)}`)}</div>
-    ${sec(reportName(report.kind), `<span class="st-chip failed">爆款 ${fmt(report.viralAbsolute)}</span> <span class="st-chip awaiting_user">爆款 ${fmt(report.viralRelative)}</span>`)}
+    ${sec(reportName(report.kind), viralChips({ absolute: report.viralAbsolute, relative: report.viralRelative }))}
     <div class="panel">${tabs}${button}
       <div class="tw"><table><thead><tr><th>账号</th><th>分组</th><th class="n">粉丝</th><th class="n">涨粉</th><th class="n">原创/引用/串推</th><th class="n">浏览</th><th class="n">互动率</th><th>最高曝光帖</th><th>爆款</th>${medianHead}</tr></thead><tbody>${body}</tbody></table></div>
       ${medianNote}

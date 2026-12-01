@@ -33,11 +33,24 @@ test('没取到的数显示未获取，不写成 0', () => {
   assert.equal(context.metricCell(null), '<span style="color:var(--t3)">未获取</span>');
   assert.equal(context.metricCell(0, '1/2 03:04'), '0<div class="fine">1/2 03:04</div>');
   const chips = context.viralChips({ absolute: true, relative: true });
-  assert.equal(chips, '<span class="st-chip failed">爆款</span> <span class="st-chip awaiting_user">爆款</span>');
+  assert.equal(chips, '<span class="st-chip failed">爆款</span>');
   assert.equal(chips.includes('甲'), false);
   assert.equal(chips.includes('乙'), false);
   assert.equal(chips.includes('title='), false);
   assert.equal(context.sourceText, undefined);
+  assert.equal(context.viralChips({ absolute: 0, relative: 0 }), '');
+  assert.equal(context.viralChips({ absolute: false, relative: false }), '');
+  assert.equal(context.viralChips({ absolute: 0, relative: 4 }), '<span class="st-chip awaiting_user">爆款 4</span>');
+  assert.equal(context.viralChips({ absolute: 5, relative: 0 }), '<span class="st-chip failed">爆款 5</span>');
+  assert.equal(context.viralChips({ absolute: true, relative: false }), '<span class="st-chip failed">爆款</span>');
+  const same = context.viralChips({ absolute: 2, relative: 2 });
+  assert.equal(same, '<span class="st-chip failed">爆款 2</span>');
+  assert.equal((same.match(/爆款/g) || []).length, 1);
+  const different = context.viralChips({ absolute: 1, relative: 3 });
+  assert.equal(different, '<span class="st-chip failed">爆款 1</span> <span class="st-chip awaiting_user">爆款 3</span>');
+  assert.match(different, /爆款 1/);
+  assert.match(different, /爆款 3/);
+  assert.doesNotMatch(different, /爆款 0/);
 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'xm-viral-'));
   const db = openDatabase(path.join(dir, 'monitor.db'));
