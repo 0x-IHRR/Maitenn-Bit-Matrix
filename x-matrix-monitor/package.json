@@ -1,0 +1,17 @@
+{
+  "name": "x-matrix-monitor",
+  "version": "0.1.0",
+  "private": true,
+  "description": "X 矩阵数据监控：只读公开数据。第①步只有骨架、空页面和部署。",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "serve": "node cli.mjs ensure-server --no-tunnel",
+    "ensure": "node cli.mjs ensure-server",
+    "test": "node --test tests/*.test.mjs"
+  }
+}

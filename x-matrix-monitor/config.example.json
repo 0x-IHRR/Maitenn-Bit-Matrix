@@ -1,0 +1,11 @@
+{
+  "dataDir": "/workspace/x-matrix-monitor-data",
+  "web": {
+    "port": 8791
+  },
+  "tunnel": {
+    "bin": "cloudflared"
+  },
+  "dramaSheet": "",
+  "backupKeep": 14
+}
