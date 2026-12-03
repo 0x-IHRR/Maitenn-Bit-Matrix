@@ -1,25 +1,14 @@
 {
-  "name": "方正矩阵助手",
-  "product": "方正矩阵助手",
-  "matrixWorkbench": true,
-  "rootPath": "projects",
-  "keepAlive": [],
-  "disabled": [],
+  "dataDir": "",
   "web": {
-    "host": "127.0.0.1",
-    "port": 8790,
-    "key": "",
-    "login": ""
+    "port": 8791
   },
-  "telegram": { "enabled": false },
-  "matrix": {
-    "bitUrl": "http://127.0.0.1:54345",
-    "timelineLimit": 20,
-    "scheduleEnabled": false,
-    "collectsPerDay": 1,
-    "collectHours": [9],
-    "concurrency": 1,
-    "intervalMinMinutes": 3,
-    "intervalMaxMinutes": 8
-  }
+  "tunnel": {
+    "bin": "cloudflared"
+  },
+  "twitter": {
+    "bin": ""
+  },
+  "dramaSheet": "",
+  "backupKeep": 14
 }

@@ -1,47 +1,148 @@
-# 比特媒体矩阵工作台
+# X 矩阵数据监控
 
-基于[麦田](https://github.com/CzzzzzzJ/mdldm-maitian)已有的大屏、流量、日历、转化、档案、系统模块，服务比特浏览器中的媒体矩阵。当前先接入 X。
+只读公开 X 数据的矩阵监控系统。不发帖，不点赞、关注、评论、转发或私信；不使用付费 X API，不存账号密码，无浏览器自动化代码。
 
-## 运行
+零 npm 依赖，只需要 Node >= 22（内置 SQLite），支持 macOS 与 Linux 本机或云端部署。
 
-需要 Node 24，以及本机已安装并登录好的比特浏览器（Local API 默认 `http://127.0.0.1:54345`）。执行 `npm start`，打开 http://127.0.0.1:8790/ 。
+## 快速开始（本机 / 云端）
 
-在系统页：
+### 1. 数据目录
 
-1. 保存比特 Local API 地址，点击「检测并接入已打开账号」，自动读取已有 X 标签页并保存环境与账号绑定。识别失败或已有绑定冲突会单独提示；也可手动发现与绑定环境。
-2. 添加对标号（只读公开数据，不打开比特）。备注、标签、启停、解绑和删除也在这一页。
-3. 保存采集计划。默认定时关闭；打开后按 Asia/Shanghai 的小时跑，每天 1 或 2 次，账号之间随机间隔数分钟，并发 1 或 2。
-4. 自有号采集会在窗口没开时调用 `/browser/open`，结束后只 `/browser/close` 这次打开的窗口。你本来开着的窗口不会关。遇到登录页、验证码或限流会暂停该号，面板顶部告警，不会连着重试。
-5. 帖子从主页时间线自动发现最近 N 条（默认 20），之后继续追踪，不再靠麦田 `publish.json` 当帖子来源。
+默认放在仓库外的用户主目录：`~/x-matrix-monitor-data`（避免污染 git 仓库）。可通过环境变量 `XM_DATA_DIR` 或复制 `config.example.json` 为 `config.json` 修改 `dataDir`。
 
-「矩阵」页把已接入的自有号和对标号放在一张表里，只读已有快照，不另开采集。点一行会切到这个号现有的单号范围。
+数据目录必须位于仓库外，或位于本仓库已被 `.gitignore` 隔离的 `data/` 下；直接指向仓库根或源码目录会被拒绝启动。
 
-人设、日历和审批在「人设 / 日历 / 审批」页。人设可以手写或导入 JSON，再绑到已接入的账号；账号数量随比特环境变化，不写死。内容条目从草稿到待批准、已批准，再由人记为已发布（可粘贴 x.com / twitter.com 状态链接，用来对上已采集的帖子）。这些操作只改本地记录，不会打开发布页、定时发出或打开比特窗口。
+目录内自动生成（不进 git）：
 
-对标号每天的数据也可以从本机导入，例如 Grok Bot 读到的 JSON：
+| 路径 | 内容 |
+|---|---|
+| `monitor.db` | SQLite 数据库 |
+| `access.key` | 访问口令（权限 `600`，首次生成后固定） |
+| `public-url.txt` | 带 `?key=` 的完整公网链接（开启隧道时写入，权限 `600`） |
+| `tunnel.json` | 不含密钥的隧道基址与更新时间 |
+| `raw/` `plans/` `feeds/` `inbox-b/` `backups/` | 抓取计划、原始响应、清洗输出与每日自动备份 |
+| `server.pid` `tunnel.pid` `cloudflared.log` | 运行时进程与隧道日志 |
 
-```bash
-curl -s http://127.0.0.1:8790/api/bt/external-import \
-  -H 'content-type: application/json' \
-  -d '{"identity":"example","followers":10,"source":"grok-bot","posts":[{"id":"1234567890123456789","text":"hello","metrics":{"views":3,"likes":1,"replies":0,"reposts":0,"bookmarks":0}}]}'
-```
+### 2. 启动与停止
 
-这个导入接口只接受本机访问，不跟当前页面的查看范围绑定。其余写操作要在页面里做。不保存账号密码，不调用付费 X API，也不做点赞、关注、评论、转发、发帖或私信。
-
-自有号的 X Analytics（曝光、互动率、主页访问、链接点击、新增粉丝和单帖明细）在同一次采集里读取，不另外占每天 2 次的名额。流量页可以导出 CSV：
+仅本机访问（默认监听 `127.0.0.1:8791`，可用 `XM_PORT` 修改）：
 
 ```bash
-curl -s http://127.0.0.1:8790/api/bt/export?kind=all -o matrix.csv
+npm run serve
+# 等价于 node cli.mjs ensure-server --no-tunnel
 ```
 
-云端环境没有比特浏览器，自动化测试使用模拟的 Local API 和公开源。`npm test` 可在没有比特的机器上跑。
+前台运行（适合调试）：
 
-本项目独立初始化 `data/config.json`、`data/workbench.db`、`data/matrix.db`。不自动读取或复制其他麦田实例的配置、凭据和数据。没有矩阵数据时展示空状态；通知与转化集成需在本项目单独配置。采集计划实际写在 `data/matrix.db`，`config.example.json` 里的 `matrix` 是推荐值。
+```bash
+npm start
+# 等价于 node server.mjs
+```
 
-## 维护
+如需通过 Cloudflare 快速隧道提供公网访问，先安装 `cloudflared`（macOS：`brew install cloudflared`；Linux：下载官方二进制到 `/usr/local/bin/cloudflared`），再运行：
 
-`npm test` 运行测试。需求、边界和验证记录只维护在 [PRD.md](PRD.md)。
+```bash
+npm run ensure
+# 等价于 node cli.mjs ensure-server
+```
 
-麦田通用源码按 MIT 许可复用，原许可保留在 `LICENSE`。发布助手、取链接引擎和知识站已经从本仓库移除。面板只读：采集粉丝和帖子、做第 1/3/7 天复盘和周报，不提供发帖、点赞、关注、评论、转发、私信或知识站发布。
+停止后台服务与隧道：
 
-后续还没做的是 P3：读取自有号 X Analytics 后台（曝光、互动率、主页访问、链接点击、新增粉丝趋势和单帖明细）。
+```bash
+npm run stop
+# 等价于 node cli.mjs stop
+```
+
+### 3. 打开页面
+
+- 本机访问：读取数据目录里的 `access.key`，在浏览器打开 `http://127.0.0.1:8791/?key=<密钥>`。
+- 隧道访问：使用 `public-url.txt` 中的完整链接打开一次。
+
+首次通过 `?key=` 校验后会种下 `HttpOnly` Cookie（`xm_key`）并跳转到 `/`，地址栏不再保留密钥。未带密钥或密钥错误统一返回 `401`（需要访问口令），仅允许 `127.0.0.1` / `localhost` 与当前隧道主机名访问，全站返回 `X-Robots-Tag: noindex, nofollow`。
+
+## 页面能力
+
+- **矩阵（`#/matrix`）**：账号对照表（粉丝、近 7 天涨粉/发帖/浏览、互动率、爆款、数据时间、缺口）与粉丝走势图；点击账号进入 `#/posts/<handle>` 查看帖子明细。
+- **流量（`#/traffic`）**：按上海时间统计的日报（昨日）、周报（上周一至本周一）、月报（上月 1 日至本月 1 日），点击「生成」按库内快照重算，不触发外部抓数。
+- **名单（`#/watchlist`）**：管理矩阵号与对标号（添加、启停、移出），数据库与 `watchlist.csv` 双向同步，冲突时以数据库为准并保留 `watchlist.conflict-*.csv`。
+- **系统（`#/system`）**：查看额度、最近运行记录、失效账号、冲突副本与数据提醒。
+
+爆款徽章在页面上只对浏览量超过 20 万的帖子/汇总展示（数据层同时保留相对中位数计算）。未获取的数值保持「未获取」，不用 `0` 填充。
+
+## 日常数据流
+
+一键抓取并入库（按上海时间 09:30 / 10:00 / 21:30 自动补漏档，通过本机只读 `twitter` CLI 拉取并清洗入库）：
+
+```bash
+npm run sync
+# 强制立即抓矩阵号：node cli.mjs sync --list matrix --force
+```
+
+分步执行：
+
+```bash
+# 1. 生成抓取计划
+node cli.mjs plan
+
+# 2. 按计划调用只读 twitter CLI 落盘到 raw/<run_id>/（也可用其他外部工具替代这一步）
+node cli.mjs fetch
+
+# 3. 清洗入库（滤掉纯转发和回复评论者，保留原创/引用/自我回复串）
+node cli.mjs ingest <run_id>
+
+# 4. 导出短剧周表（追加到短剧周数据.xlsx 及同名 csv）
+node cli.mjs export drama-weekly [--out /path/短剧周数据.xlsx]
+```
+
+macOS 本机开机自启与定时抓取（每天 09:35 / 10:05 / 21:35 自动执行 `sync`，常驻守护 `server.mjs`）：
+
+```bash
+npm run launchd:install
+# 卸载：npm run launchd:uninstall
+```
+
+其他常用命令：
+
+```bash
+# 预置名单导入（不覆盖已有账号）
+node cli.mjs import-seed
+
+# 历史快照导入（先 --dry-run 试运行再正式导入）
+node cli.mjs ingest-legacy --dry-run 快照.json 短剧周数据.xlsx
+node cli.mjs ingest-legacy 快照.json 短剧周数据.xlsx
+
+# 手动备份与恢复（恢复前先 npm run stop）
+node cli.mjs backup
+node cli.mjs restore <备份文件路径>
+
+# 载入假数据预览页面（建议指到临时 XM_DATA_DIR）
+XM_DATA_DIR=/tmp/xm-demo node cli.mjs load-demo
+XM_DATA_DIR=/tmp/xm-pages node cli.mjs load-pages-demo
+XM_DATA_DIR=/tmp/xm-reports node cli.mjs load-reports-demo
+```
+
+服务运行时每分钟检查一次，确保上海时间当天存在一份备份，默认保留 14 份（可用 `XM_BACKUP_KEEP` 或 `config.json` 的 `backupKeep` 调整）。
+
+## 测试
+
+```bash
+npm test
+```
+
+## 目录结构
+
+```text
+.
+├── cli.mjs               命令行入口（ensure-server / stop / plan / ingest / export / backup 等）
+├── server.mjs            HTTP 服务与鉴权接口
+├── config.example.json   配置模板
+├── adapters/             外部源适配层
+├── lib/                  数据库、计划、入库、复盘报表、短剧周表、名单同步、备份、隧道
+├── seeds/                预置观察名单
+├── src/access.mjs        预留的 Cloudflare Access 校验函数（未启用）
+├── templates/            短剧周表 xlsx 模板
+├── web/                  前端静态资源（矩阵 / 流量 / 名单 / 系统）
+└── tests/                全量单元测试与红线测试
+```
+
+界面与部分纯函数最初复用自开源「麦田」项目，遵循 MIT 许可，见 [LICENSE](LICENSE)。

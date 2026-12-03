@@ -1,0 +1,320 @@
+// 矩阵总览、汇总行、周期切换与纯 SVG 决策图（趋势 / 账号对比 / 粉丝走势 / 单号诊断）。
+(() => {
+  const esc = (value) => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const sec = (title, note = '') => `<div class="sec"><h2>${esc(title)}</h2><span class="note">${note}</span></div>`;
+  const tile = (lab, val, sub = '') => `<div class="panel tile"><div class="lab">${lab}</div><div class="val">${val}</div>${sub ? `<div class="dl">${sub}</div>` : ''}</div>`;
+  function num(value, suffix = '') {
+    if (value == null) return '<span style="color:var(--t3)">未获取</span>';
+    return `${esc(Number(value).toLocaleString('zh-CN'))}${suffix}`;
+  }
+  function shortNum(value) {
+    if (value == null) return '0';
+    const n = Number(value);
+    if (n >= 10000) return `${(n / 10000).toFixed(n >= 100000 ? 0 : 1)}万`;
+    if (n >= 1000) return `${(n / 1000).toFixed(1)}k`;
+    return String(Math.round(n));
+  }
+  function delta(value) {
+    if (value == null) return num(null);
+    return esc((value > 0 ? '+' : '') + Number(value).toLocaleString('zh-CN'));
+  }
+  function stamp(value) {
+    const time = Date.parse(value || '');
+    if (!Number.isFinite(time)) return '<span style="color:var(--t3)">未获取</span>';
+    const parts = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Shanghai', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(time));
+    const pick = (type) => parts.find(item => item.type === type).value;
+    return esc(`${Number(pick('month'))}/${Number(pick('day'))} ${pick('hour')}:${pick('minute')}`);
+  }
+  function dayShort(value) {
+    const time = Date.parse(value || '');
+    if (!Number.isFinite(time)) return '';
+    const parts = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Shanghai', month: 'numeric', day: 'numeric' }).formatToParts(new Date(time));
+    const pick = (type) => parts.find(item => item.type === type).value;
+    return `${Number(pick('month'))}/${Number(pick('day'))}`;
+  }
+  function marked(value, row, suffix = '') {
+    const body = value == null ? '<span style="color:var(--t3)">未获取</span>' : `${esc(Number(value).toLocaleString('zh-CN'))}${suffix}`;
+    const time = row.dataTime ? when(row.dataTime) : '';
+    return time ? `${body}<div class="fine">${time}</div>` : body;
+  }
+  function viralCell(row) {
+    return viralChips({ absolute: row.viralAbsolute, relative: row.viralRelative });
+  }
+  function accountTitle(row) {
+    return row.displayName || `@${row.identity}`;
+  }
+  function viewOf(O, range = '7d') {
+    if (O.matrixViews && O.matrixViews[range]) return O.matrixViews[range];
+    const rows = (O.matrix || []).map(row => ({
+      ...row,
+      growth: row.growth ?? row.growth7 ?? null,
+      posts: row.posts ?? row.posts7 ?? null,
+      impressions: row.impressions ?? row.impressions7 ?? null,
+    }));
+    return {
+      range,
+      label: range === '1d' ? '当天' : range === '30d' ? '近 30 天' : '近 7 天',
+      rows,
+      summary: {
+        accounts: rows.length,
+        followers: rows.some(r => r.followers != null) ? rows.reduce((s, r) => s + (r.followers || 0), 0) : null,
+        growth: rows.some(r => r.growth != null) ? rows.reduce((s, r) => s + (r.growth || 0), 0) : null,
+        posts: rows.some(r => r.posts != null) ? rows.reduce((s, r) => s + (r.posts || 0), 0) : null,
+        impressions: rows.some(r => r.impressions != null) ? rows.reduce((s, r) => s + (r.impressions || 0), 0) : null,
+        engagementRate: null,
+        viralAbsolute: rows.reduce((s, r) => s + (r.viralAbsolute || 0), 0),
+        viralRelative: rows.reduce((s, r) => s + (r.viralRelative || 0), 0),
+        groups: [],
+      },
+      trend: [],
+    };
+  }
+  function matrix(O, opts = {}) {
+    const range = opts.range || '7d';
+    const showHandle = opts.showHandle === true;
+    const view = viewOf(O, range);
+    const rows = view.rows || [];
+    if (!rows.length) {
+      return `<div class="h1">矩阵</div>
+        <div class="panel"><div class="site-off empty" style="height:36vh">还没有观察账号。</div></div>`;
+    }
+    const label = view.label || '近 7 天';
+    const sum = view.summary || {};
+    const tabs = `<div class="ctabs" style="margin:0">${[['1d', '当天'], ['7d', '近 7 天'], ['30d', '近 30 天']].map(([key, text]) => `<button class="ct ${range === key ? 'on' : ''}" type="button" data-matrix-range="${key}">${text}</button>`).join('')}</div>`;
+    const idToggle = `<label class="swrow" style="gap:6px;margin:0"><input class="switch" type="checkbox" id="toggle-handle-id" ${showHandle ? 'checked' : ''}><span>显示账号 ID</span></label>`;
+    const controls = `<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:14px">${tabs}${idToggle}</div>`;
+    const rateSub = sum.engagementRate == null ? '' : `整体互动率 ${esc(sum.engagementRate)}%`;
+    const viralChip = viralChips({ absolute: sum.viralAbsolute, relative: sum.viralRelative });
+    const impSub = [rateSub, viralChip].filter(Boolean).join(' · ');
+    const cards = `<div class="grid g4">${tile('总粉丝', num(sum.followers), `${rows.length} 个账号`)}${tile(`${label}涨粉`, delta(sum.growth))}${tile(`${label}发帖`, num(sum.posts))}${tile(`${label}浏览`, num(sum.impressions), impSub)}</div>`;
+
+    const idHead = showHandle ? '<th>账号 ID</th>' : '';
+    const body = rows.map(row => `<tr>
+      <td><a href="#/posts/${encodeURIComponent(row.identity)}"><b>${esc(accountTitle(row))}</b></a></td>
+      ${showHandle ? `<td class="fine">@${esc(row.identity)}</td>` : ''}
+      <td>${esc(row.group) || '<span style="color:var(--t3)">未分组</span>'}</td>
+      <td>${row.note ? esc(row.note) : '<span style="color:var(--t3)">未填写</span>'}</td>
+      <td class="n">${marked(row.followers, row)}</td>
+      <td class="n">${row.growth == null ? marked(null, row) : `${delta(row.growth)}${row.dataTime ? `<div class="fine">${when(row.dataTime)}</div>` : ''}`}</td>
+      <td class="n">${marked(row.posts, row)}</td>
+      <td class="n">${marked(row.impressions, row)}</td>
+      <td class="n">${marked(row.engagementRate, row, row.engagementRate == null ? '' : '%')}</td>
+      <td>${viralCell(row)}</td>
+      <td>${stamp(row.dataTime || row.lastSuccess)}</td>
+      <td>${row.gap ? esc(row.gap) : '<span style="color:var(--t3)">–</span>'}</td>
+    </tr>`).join('');
+    const foot = `<tfoot><tr style="font-weight:600;background:rgba(0,0,0,.025)">
+      <td>合计</td>
+      ${showHandle ? '<td></td>' : ''}
+      <td>${rows.length} 个号</td>
+      <td></td>
+      <td class="n">${num(sum.followers)}</td>
+      <td class="n">${delta(sum.growth)}</td>
+      <td class="n">${num(sum.posts)}</td>
+      <td class="n">${num(sum.impressions)}</td>
+      <td class="n">${num(sum.engagementRate, '%')}</td>
+      <td>${viralChip}</td>
+      <td></td>
+      <td></td>
+    </tr></tfoot>`;
+
+    return `<div class="h1">矩阵</div>
+      ${controls}
+      ${cards}
+      ${sec('账号对照', `${rows.length} 个号 · ${label}`)}
+      <div class="panel"><div class="tw"><table><thead><tr><th>账号</th>${idHead}<th>分组</th><th>人设备注</th><th class="n">粉丝</th><th class="n">${label}涨粉</th><th class="n">${label}发帖</th><th class="n">${label}浏览</th><th class="n">互动率</th><th>爆款</th><th>数据时间</th><th>缺口</th></tr></thead><tbody>${body}</tbody>${foot}</table></div></div>
+      <div class="grid2" style="margin-top:16px">
+        <div>${sec(`${label}浏览趋势`)}<div class="panel"><div class="chartbox" id="c-trend"></div></div></div>
+        <div>${sec('账号与赛道对比', label)}<div class="panel"><div id="c-compare"></div></div></div>
+      </div>
+      <div id="sec-followers">${sec('粉丝走势')}<div class="panel"><div class="chartbox" id="c-matrix"></div></div></div>`;
+  }
+  function niceScale(peak) {
+    const safe = Math.max(peak, 1);
+    const step = Math.pow(10, Math.floor(Math.log10(safe)));
+    const unit = safe / step;
+    return (unit <= 1 ? 1 : unit <= 1.5 ? 1.5 : unit <= 2 ? 2 : unit <= 3 ? 3 : unit <= 4 ? 4 : unit <= 5 ? 5 : unit <= 7.5 ? 7.5 : 10) * step;
+  }
+  function drawTrend(view) {
+    const el = document.querySelector('#c-trend');
+    if (!el) return;
+    const data = view.trend || [];
+    const width = el.clientWidth, height = el.clientHeight || 220;
+    if (!data.length || width < 60) { el.innerHTML = ''; return; }
+    const totalImp = data.reduce((s, d) => s + (d.impressions || 0), 0);
+    const totalPosts = data.reduce((s, d) => s + (d.posts || 0), 0);
+    if (totalImp === 0 && totalPosts === 0) {
+      el.innerHTML = '<div class="empty" style="height:180px">这个周期还没有发帖记录</div>';
+      return;
+    }
+    const peak = niceScale(Math.max(...data.map(d => d.impressions || 0), 1));
+    const left = 48, right = 14, top = 20, bottom = 26;
+    const plotW = width - left - right, plotH = height - top - bottom;
+    const stepX = plotW / data.length;
+    const barW = Math.max(4, Math.min(28, stepX * 0.62));
+    const Y = (v) => top + plotH - (v / peak) * plotH;
+    const labelEvery = data.length > 14 ? Math.ceil(data.length / 7) : 1;
+    let svg = `<svg width="${width}" height="${height}">`;
+    for (const tick of [0, peak / 2, peak]) {
+      svg += `<line x1="${left}" x2="${width - right}" y1="${Y(tick).toFixed(1)}" y2="${Y(tick).toFixed(1)}" stroke="rgba(0,0,0,.07)"/>`;
+      svg += `<text x="${left - 6}" y="${(Y(tick) + 4).toFixed(1)}" text-anchor="end" style="font-size:11px;fill:var(--t3)">${esc(shortNum(tick))}</text>`;
+    }
+    data.forEach((item, index) => {
+      const cx = left + stepX * index + stepX / 2;
+      const val = item.impressions || 0;
+      const y = Y(val);
+      const h = Math.max(val > 0 ? 2 : 0, top + plotH - y);
+      const fill = val > 200000 ? '#d70015' : '#0071e3';
+      svg += `<g><title>${esc(item.label)} · 浏览 ${val.toLocaleString('zh-CN')} · 发帖 ${item.posts}</title>`;
+      if (h > 0) svg += `<rect x="${(cx - barW / 2).toFixed(1)}" y="${(top + plotH - h).toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="3" fill="${fill}" opacity=".85"/>`;
+      if (item.posts > 0 && data.length <= 10) {
+        svg += `<text x="${cx.toFixed(1)}" y="${Math.max(12, top + plotH - h - 4).toFixed(1)}" text-anchor="middle" style="font-size:10px;fill:var(--t2)">${item.posts}帖</text>`;
+      }
+      if (index % labelEvery === 0 || index === data.length - 1) {
+        svg += `<text x="${cx.toFixed(1)}" y="${height - 8}" text-anchor="middle" style="font-size:11px;fill:var(--t3)">${esc(item.label)}</text>`;
+      }
+      svg += '</g>';
+    });
+    el.innerHTML = svg + '</svg>';
+  }
+  function drawCompare(view) {
+    const el = document.querySelector('#c-compare');
+    if (!el) return;
+    const rows = [...(view.rows || [])].sort((a, b) => (b.impressions || 0) - (a.impressions || 0));
+    if (!rows.length) { el.innerHTML = ''; return; }
+    const maxVal = Math.max(...rows.map(r => r.impressions || 0), 1);
+    const bars = rows.map(row => {
+      const val = row.impressions || 0;
+      const pct = val > 0 ? Math.max(3, Math.round(val / maxVal * 100)) : 0;
+      const color = val > 200000 ? '#d70015' : '#0071e3';
+      return `<div style="margin-bottom:10px">
+        <div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:4px">
+          <a href="#/posts/${encodeURIComponent(row.identity)}"><b>${esc(accountTitle(row))}</b></a>
+          <span style="color:var(--t2)">${row.impressions == null ? '未获取' : esc(Number(row.impressions).toLocaleString('zh-CN'))}${row.posts != null ? ` · ${row.posts}帖` : ''}</span>
+        </div>
+        <div style="height:8px;background:rgba(0,0,0,.06);border-radius:99px;overflow:hidden"><div style="width:${pct}%;height:100%;background:${color};border-radius:99px"></div></div>
+      </div>`;
+    }).join('');
+    const groups = (view.summary?.groups || []);
+    const groupHtml = groups.length > 1 ? `<div style="border-top:1px solid rgba(0,0,0,.07);margin-top:12px;padding-top:10px;display:flex;flex-wrap:wrap;gap:12px;font-size:12px;color:var(--t2)">${groups.map(g => `<span><b>${esc(g.group)}</b>（${g.accounts}号）· 浏览 ${g.impressions == null ? '未获取' : esc(Number(g.impressions).toLocaleString('zh-CN'))}${g.engagementRate == null ? '' : ` · 互动 ${esc(g.engagementRate)}%`}</span>`).join('')}</div>` : '';
+    el.innerHTML = bars + groupHtml;
+  }
+  function drawMatrix(O, opts = {}) {
+    const view = viewOf(O, opts.range || '7d');
+    drawTrend(view);
+    drawCompare(view);
+    const el = document.querySelector('#c-matrix');
+    if (!el) return;
+    const colors = ['#0071e3', '#1f9d4c', '#0a66d1', '#c76a00', '#d70015', '#00a1d6', '#ff2442'];
+    const series = (view.rows || []).map(row => ({
+      name: accountTitle(row),
+      pts: (row.series || []).map(point => [Date.parse(point.at), point.followers]).filter(point => Number.isFinite(point[0]) && point[1] != null),
+    })).filter(row => row.pts.length >= 2);
+    const width = el.clientWidth, height = el.clientHeight || 260;
+    const points = series.flatMap(row => row.pts);
+    const span = points.length ? Math.max(...points.map(point => point[0])) - Math.min(...points.map(point => point[0])) : 0;
+    const wrap = document.querySelector('#sec-followers');
+    if (!series.length || width < 60 || span < 3600e3) {
+      el.innerHTML = '';
+      if (wrap) wrap.style.display = 'none';
+      return;
+    }
+    if (wrap) wrap.style.display = '';
+    const left = 52, right = 88, top = 14, bottom = 22;
+    const x0 = Math.min(...points.map(point => point[0])), x1 = Math.max(...points.map(point => point[0]));
+    const scale = niceScale(Math.max(...points.map(point => point[1]), 1));
+    const X = time => left + (time - x0) / (x1 - x0) * (width - left - right);
+    const Y = value => top + (height - top - bottom) - value / scale * (height - top - bottom);
+    let svg = `<svg width="${width}" height="${height}">`;
+    for (const tick of [0, scale / 2, scale]) svg += `<line x1="${left}" x2="${width - right}" y1="${Y(tick)}" y2="${Y(tick)}" stroke="rgba(0,0,0,.07)"/><text x="${left - 6}" y="${Y(tick) + 4}" text-anchor="end">${tick >= 10000 ? tick / 10000 + '万' : Math.round(tick)}</text>`;
+    series.forEach((row, index) => {
+      const color = colors[index % colors.length];
+      const last = row.pts[row.pts.length - 1];
+      svg += `<polyline points="${row.pts.map(point => `${X(point[0]).toFixed(1)},${Y(point[1]).toFixed(1)}`).join(' ')}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/><circle cx="${X(last[0]).toFixed(1)}" cy="${Y(last[1]).toFixed(1)}" r="4" fill="${color}" stroke="#fff" stroke-width="2"/><text x="${(X(last[0]) + 8).toFixed(1)}" y="${(Y(last[1]) + 4).toFixed(1)}" style="fill:var(--t2)">${esc(row.name)}</text>`;
+    });
+    el.innerHTML = svg + '</svg>';
+  }
+  function medianOf(values) {
+    const sorted = values.filter(v => typeof v === 'number' && Number.isFinite(v)).sort((a, b) => a - b);
+    if (!sorted.length) return 0;
+    const mid = Math.floor(sorted.length / 2);
+    return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+  }
+  function drawPostCharts(posts) {
+    const barEl = document.querySelector('#c-post-bars');
+    const quadEl = document.querySelector('#c-post-quad');
+    if (barEl) {
+      const recent = [...posts].slice(0, 20).reverse();
+      const width = barEl.clientWidth, height = barEl.clientHeight || 220;
+      if (!recent.length || width < 60) {
+        barEl.innerHTML = '';
+      } else {
+        const peak = niceScale(Math.max(...recent.map(p => p.impressions || 0), 1));
+        const left = 48, right = 14, top = 16, bottom = 26;
+        const plotW = width - left - right, plotH = height - top - bottom;
+        const stepX = plotW / recent.length;
+        const barW = Math.max(6, Math.min(26, stepX * 0.65));
+        const Y = (v) => top + plotH - (v / peak) * plotH;
+        const labelEvery = recent.length > 10 ? Math.ceil(recent.length / 6) : 1;
+        let svg = `<svg width="${width}" height="${height}">`;
+        for (const tick of [0, peak / 2, peak]) {
+          svg += `<line x1="${left}" x2="${width - right}" y1="${Y(tick).toFixed(1)}" y2="${Y(tick).toFixed(1)}" stroke="rgba(0,0,0,.07)"/>`;
+          svg += `<text x="${left - 6}" y="${(Y(tick) + 4).toFixed(1)}" text-anchor="end" style="font-size:11px;fill:var(--t3)">${esc(shortNum(tick))}</text>`;
+        }
+        recent.forEach((post, index) => {
+          const cx = left + stepX * index + stepX / 2;
+          const val = post.impressions || 0;
+          const h = Math.max(val > 0 ? 2 : 0, top + plotH - Y(val));
+          const fill = post.viral?.absolute ? '#d70015' : '#0071e3';
+          const tip = `${dayShort(post.createdAt)} · 浏览 ${val.toLocaleString('zh-CN')} · 互动率 ${post.engagementRate == null ? '未获取' : `${post.engagementRate}%`} · ${(post.text || '').slice(0, 30)}`;
+          svg += `<g><title>${esc(tip)}</title>`;
+          if (post.url) svg += `<a href="${esc(post.url)}" target="_blank" rel="noopener noreferrer">`;
+          if (h > 0) svg += `<rect x="${(cx - barW / 2).toFixed(1)}" y="${(top + plotH - h).toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="3" fill="${fill}" opacity=".85"/>`;
+          if (post.url) svg += '</a>';
+          if (index % labelEvery === 0 || index === recent.length - 1) {
+            svg += `<text x="${cx.toFixed(1)}" y="${height - 8}" text-anchor="middle" style="font-size:11px;fill:var(--t3)">${esc(dayShort(post.createdAt))}</text>`;
+          }
+          svg += '</g>';
+        });
+        barEl.innerHTML = svg + '</svg>';
+      }
+    }
+    if (quadEl) {
+      const pts = posts.filter(p => p.impressions != null && p.engagementRate != null);
+      const width = quadEl.clientWidth, height = quadEl.clientHeight || 220;
+      if (pts.length < 2 || width < 60) {
+        quadEl.innerHTML = pts.length ? '' : '<div class="empty" style="height:180px">暂无可对比帖子</div>';
+        return;
+      }
+      const maxX = niceScale(Math.max(...pts.map(p => p.impressions), 10));
+      const maxY = niceScale(Math.max(...pts.map(p => p.engagementRate), 2));
+      const medX = medianOf(pts.map(p => p.impressions));
+      const medY = medianOf(pts.map(p => p.engagementRate));
+      const left = 44, right = 18, top = 16, bottom = 26;
+      const plotW = width - left - right, plotH = height - top - bottom;
+      const X = (v) => left + Math.min(1, v / maxX) * plotW;
+      const Y = (v) => top + plotH - Math.min(1, v / maxY) * plotH;
+      let svg = `<svg width="${width}" height="${height}">`;
+      svg += `<rect x="${left}" y="${top}" width="${plotW}" height="${plotH}" fill="rgba(0,0,0,.015)" stroke="rgba(0,0,0,.08)"/>`;
+      svg += `<line x1="${X(medX).toFixed(1)}" x2="${X(medX).toFixed(1)}" y1="${top}" y2="${top + plotH}" stroke="rgba(0,0,0,.22)" stroke-dasharray="4 4"/>`;
+      svg += `<line x1="${left}" x2="${left + plotW}" y1="${Y(medY).toFixed(1)}" y2="${Y(medY).toFixed(1)}" stroke="rgba(0,0,0,.22)" stroke-dasharray="4 4"/>`;
+      svg += `<text x="${left - 6}" y="${top + 4}" text-anchor="end" style="font-size:11px;fill:var(--t3)">${esc(maxY)}%</text>`;
+      svg += `<text x="${left - 6}" y="${top + plotH}" text-anchor="end" style="font-size:11px;fill:var(--t3)">0%</text>`;
+      svg += `<text x="${left + plotW}" y="${height - 8}" text-anchor="end" style="font-size:11px;fill:var(--t3)">浏览 ${esc(shortNum(maxX))}</text>`;
+      svg += `<text x="${left + plotW - 4}" y="${top + 14}" text-anchor="end" style="font-size:10px;fill:#1f9d4c">高浏览·高互动</text>`;
+      svg += `<text x="${left + 4}" y="${top + 14}" text-anchor="start" style="font-size:10px;fill:#0071e3">低浏览·高互动</text>`;
+      for (const p of pts) {
+        const hiX = p.impressions >= medX;
+        const hiY = p.engagementRate >= medY;
+        const color = hiX && hiY ? '#1f9d4c' : (!hiX && hiY ? '#0071e3' : (hiX && !hiY ? '#c76a00' : '#8e8e93'));
+        const tip = `${dayShort(p.createdAt)} · 浏览 ${p.impressions.toLocaleString('zh-CN')} · 互动率 ${p.engagementRate}% · ${(p.text || '').slice(0, 36)}`;
+        svg += `<g><title>${esc(tip)}</title>`;
+        if (p.url) svg += `<a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer">`;
+        svg += `<circle cx="${X(p.impressions).toFixed(1)}" cy="${Y(p.engagementRate).toFixed(1)}" r="${p.viral?.absolute ? 6 : 4.5}" fill="${color}" stroke="#fff" stroke-width="1.5" opacity=".9"/>`;
+        if (p.url) svg += '</a></g>';
+      }
+      quadEl.innerHTML = svg + '</svg>';
+    }
+  }
+  window.Editorial = { matrix, drawMatrix, drawPostCharts };
+})();

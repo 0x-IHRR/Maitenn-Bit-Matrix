@@ -1,16 +1,22 @@
-config.json
+# 运行时与本地密钥/数据库，禁止提交进仓库
 data/
+config.json
+access.key
+public-url.txt
+tunnel.json
+cloudflared.log
+ensure.lock
+*.pid
+*.db*
+
+# 依赖与本地开发目录
 node_modules/
-chrome-profile/
 logs/
 scratch/
 state/
-scripts-*.sh
-MAINTENANCE.md
 demo/
-src/*.local.mjs
-
 .superpowers/
+.code-review-graph/
 
 .DS_Store
 .env
