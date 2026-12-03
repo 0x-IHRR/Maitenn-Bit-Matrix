@@ -78,6 +78,10 @@ npm run stop
 npm run sync
 # 强制立即抓矩阵号：node cli.mjs sync --list matrix --force
 # 独立抽检账号在 X 默认搜索的可见性：npm run check-search
+# 配置并测试 Telegram Bot 推送（新评论 / 爆款 / 异常提醒，凭证存数据目录 telegram.json 权限 600）：
+# node cli.mjs notify --setup --token <BOT_TOKEN> --chat <CHAT_ID>
+# node cli.mjs notify --test
+# node cli.mjs notify --digest --dry-run
 ```
 
 分步执行：

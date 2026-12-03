@@ -4,6 +4,8 @@ let after = () => {};
 let reportKind = 'day';
 let matrixRange = '7d';
 let slotScope = 'all';
+let slotLang = 'all';
+let slotMode = '24h';
 let showHandle = (() => {
   try { return localStorage.getItem('xm_show_handle') === '1'; }
   catch { return false; }
@@ -27,8 +29,8 @@ function accountCell(handle, displayName = '') {
 }
 
 function vMatrix() {
-  after = () => Editorial.drawMatrix(S, { range: matrixRange, showHandle, slotScope });
-  return Editorial.matrix(S, { range: matrixRange, showHandle, slotScope, showRibbon });
+  after = () => Editorial.drawMatrix(S, { range: matrixRange, showHandle, slotScope, slotLang, slotMode });
+  return Editorial.matrix(S, { range: matrixRange, showHandle, slotScope, slotLang, slotMode, showRibbon });
 }
 function kindLabel(kind) {
   return { original: '原创', quote: '引用', self_reply: '串推' }[kind] || kind || '未获取';
@@ -63,13 +65,19 @@ function vPosts(handle) {
   const idToggle = `<label class="swrow" style="gap:6px;margin:0"><input class="switch" type="checkbox" id="toggle-handle-id" ${showHandle ? 'checked' : ''}><span>显示账号 ID</span></label>`;
   const metaBadges = acct ? `<div style="display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px">${Editorial.groupPill(acct.group, acct.list)}${acct.anomalies?.length || acct.gap ? Editorial.anomalyChips(acct.anomalies, acct.gap) : ''}</div>` : '';
 
-  const cards = handle && acct ? `<div class="grid g4">${tile('当前粉丝', metricText(acct.followers), '', 'accent-blue')}${tile('近 30 天发帖', metricText(acct.posts ?? posts.length), '', 'accent-indigo')}${tile('近 30 天浏览', metricText(acct.impressions), '', 'accent-amber')}${tile('整体互动率', acct.engagementRate == null ? '未获取' : `${esc(acct.engagementRate)}%`, acct.deepShare == null ? '' : `深互动 ${esc(acct.deepShare)}%`, 'accent-green')}</div>` : '';
+  const rateSub = [
+    acct?.bookmarkPermille == null ? '' : `藏 ${esc(Number(acct.bookmarkPermille).toFixed(2))}‰`,
+    acct?.deepShare == null ? '' : `深互 ${esc(acct.deepShare)}%`,
+  ].filter(Boolean).join(' · ');
+  const cards = handle && acct ? `<div class="grid g4">${tile('当前粉丝', metricText(acct.followers), '', 'accent-blue')}${tile('近 30 天发帖', metricText(acct.posts ?? posts.length), acct.hashtagRate == null ? '' : `#标签率 ${acct.hashtagRate}%`, 'accent-indigo')}${tile('近 30 天浏览', metricText(acct.impressions), '', 'accent-amber')}${tile('整体互动率', acct.engagementRate == null ? '未获取' : `${esc(acct.engagementRate)}%`, rateSub, 'accent-green')}</div>` : '';
   const charts = posts.length ? `<div class="grid2" style="margin-top:16px">
       <div>${sec('单帖浏览走势', '最近 20 条 · 含滚动中位基线')}<div class="panel"><div class="chartbox" id="c-post-bars"></div></div></div>
       <div>${sec('浏览量 × 互动率', '中位数四象限')}<div class="panel"><div class="chartbox" id="c-post-quad"></div></div></div>
     </div>` : '';
   const mixPanel = handle ? renderMixPanel(acct, posts) : '';
-  const slotPanel = handle && diag?.timeSlots ? `${sec('单号发帖时段热力矩阵', '近 30 天 · 浏览中位数')}<div class="panel">${Editorial.renderTimeSlotMatrix(diag.timeSlots)}</div>` : '';
+  const acctModeTabs = `<div class="slot-bar"><div class="ctabs">${[['24h', '24 小时红热力'], ['6s', '6 档时段']].map(([k, t]) => `<button class="ct ${slotMode === k ? 'on' : ''}" type="button" data-slot-mode="${k}">${t}</button>`).join('')}</div></div>`;
+  const acctSlotBody = slotMode === '24h' && diag?.hours24 ? Editorial.renderHourlyHeatmap(diag.hours24) : Editorial.renderTimeSlotMatrix(diag?.timeSlots);
+  const slotPanel = handle && (diag?.hours24 || diag?.timeSlots) ? `${sec('单号发帖时段热力图', '近 30 天 · 浏览中位数')}<div class="panel">${acctModeTabs}${acctSlotBody}</div>` : '';
 
   const body = posts.map(post => `<tr>
       <td>${accountCell(post.handle, post.displayName)}</td>
@@ -257,6 +265,18 @@ document.addEventListener('click', async (event) => {
   const scopeTab = event.target.closest('[data-slot-scope]');
   if (scopeTab) {
     slotScope = scopeTab.dataset.slotScope;
+    render();
+    return;
+  }
+  const langTab = event.target.closest('[data-slot-lang]');
+  if (langTab) {
+    slotLang = langTab.dataset.slotLang;
+    render();
+    return;
+  }
+  const modeTab = event.target.closest('[data-slot-mode]');
+  if (modeTab) {
+    slotMode = modeTab.dataset.slotMode;
     render();
     return;
   }

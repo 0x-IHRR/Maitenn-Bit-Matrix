@@ -55,5 +55,12 @@
    - `briefing.json` 读写（首页顶部「明日运营建议」卡片槽位，无文件时隐藏）。
 2. `web/mt.css`、`web/editorial.js`、`web/app.js` 升级：顶部常态化算法权重微备忘条（可收起）、赛道彩色胶囊、异常语义色标、矩阵页发帖时段热力矩阵（支持切全部/矩阵号/对标号）、单号页叠加橙色滚动中位基线 + 互动构成条 + 单号时段热力矩阵。
 
+## 增量需求：口径补完（藏‰ / #标签率 / 24 小时红热力）与 Telegram Bot 推送
+
+1. `lib/insights.mjs` 与 `lib/matrix-query.mjs` 补齐：`bookmarkPermille`（每千次浏览收藏数，藏‰）、`detectLang`（中/英文语种识别）、`hashtagRate`（#标签使用率）、`buildHourlyHeatmap`（24 小时 × 工作日/周末红热力矩阵，支持按 全部/矩阵号/对标号 与 全语种/中文/英文 交叉筛选）。
+2. 新增 `lib/notify.mjs` 与 `cli.mjs notify`：零依赖接入 Telegram Bot API，配置保存在 `<dataDir>/telegram.json`（权限 `0600`，不进 git）或环境变量 `XM_TG_BOT_TOKEN` / `XM_TG_CHAT_ID`。
+3. 推送严格去重（`<dataDir>/notify-state.json`），仅推主力号 **新评论提醒**、**破万/20万爆款起飞**、**新出现的封禁/疑似限流/突击连发告警** 及 **每日精简简报**，`sync` 完成后自动触发。
+
+
 
 

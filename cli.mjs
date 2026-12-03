@@ -11,6 +11,7 @@ import { openDatabase } from './lib/db.mjs';
 import { buildPlan, readPlan, recordSkip, writePlan } from './lib/plan.mjs';
 import { checkSearchVisibility, fetchPlan } from './lib/fetch.mjs';
 import { ingestRun } from './lib/ingest.mjs';
+import { dispatchAlerts, formatDailyDigest, readTelegramConfig, sendTelegramText, writeTelegramConfig } from './lib/notify.mjs';
 import { loadDemo } from './lib/demo.mjs';
 import { loadPagesDemo } from './lib/pages-demo.mjs';
 import { loadReportsDemo } from './lib/reports-demo.mjs';
@@ -324,6 +325,48 @@ export async function runCheckSearch(flags = {}) {
   } finally { db.close(); }
 }
 
+export async function runNotify(flags = {}) {
+  if (flags.setup) {
+    const cfg = resolveConfig({ dataDir: flags['data-dir'] });
+    assertSafeDataDir(cfg.dataDir, cfg.appRoot);
+    ensureLayout(cfg.dataDir);
+    const file = writeTelegramConfig(cfg.dataDir, { botToken: flags.token, chatId: flags.chat });
+    console.log(`Telegram 配置已保存到 ${file}（权限 600）。`);
+    return { saved: file };
+  }
+  const { cfg, db } = openConfigured(flags);
+  try {
+    const tg = readTelegramConfig(cfg.dataDir);
+    const dryRun = flags['dry-run'] === true;
+    if (flags.test) {
+      const text = '✅ X 矩阵数据监控：Telegram 推送连通正常。';
+      if (dryRun) { console.log(text); return { dryRun: true, text }; }
+      if (!tg.enabled) throw new Error('尚未配置 Telegram。请设置 XM_TG_BOT_TOKEN 与 XM_TG_CHAT_ID，或运行 node cli.mjs notify --setup --token <TOKEN> --chat <CHAT_ID>');
+      await sendTelegramText({ botToken: tg.botToken, chatId: tg.chatId, text });
+      console.log('测试消息已发送到 Telegram。');
+      return { sent: 1 };
+    }
+    if (flags.digest) {
+      const text = formatDailyDigest(db, cfg.dataDir);
+      if (dryRun) { console.log(text); return { dryRun: true, text }; }
+      if (!tg.enabled) throw new Error('尚未配置 Telegram。');
+      await sendTelegramText({ botToken: tg.botToken, chatId: tg.chatId, text });
+      console.log('每日简报已发送到 Telegram。');
+      return { sent: 1 };
+    }
+    const res = await dispatchAlerts({ db, dataDir: cfg.dataDir, dryRun });
+    if (dryRun) {
+      if (!res.alerts.length) console.log('试运行：当前没有新的评论、爆款或异常提醒。');
+      else console.log(res.alerts.map(a => a.text).join('\n\n'));
+      return res;
+    }
+    if (res.skipped) console.log('未配置 Telegram 凭证，已更新本地通知基线但未发送。');
+    else if (res.sent > 0) console.log(`已通过 Telegram 推送 ${res.sent} 条提醒。`);
+    else console.log('没有新的评论、爆款或异常提醒。');
+    return res;
+  } finally { db.close(); }
+}
+
 export async function runSync(flags = {}) {
   const plan = runPlan(flags);
   if (plan.action !== 'run') return { plan, fetched: null, ingested: null };
@@ -332,6 +375,10 @@ export async function runSync(flags = {}) {
   const ingested = runIngest(plan.run_id, flags);
   if (flags['no-search'] !== true) {
     await runCheckSearch({ ...flags, 'stale-only': flags['with-search'] !== true });
+  }
+  if (flags['no-notify'] !== true) {
+    try { await runNotify({ ...flags, test: false, digest: false }); }
+    catch (error) { console.error(`Telegram 提醒跳过：${error.message}`); }
   }
   return { plan, fetched, ingested };
 }
@@ -357,6 +404,7 @@ if (isMain) {
     else if (command === 'fetch') await runFetch(arg, flags);
     else if (command === 'sync') await runSync(flags);
     else if (command === 'check-search') await runCheckSearch(flags);
+    else if (command === 'notify') await runNotify(flags);
     else if (command === 'ingest') runIngest(arg, flags);
     else if (command === 'load-demo') runDemo(flags);
     else if (command === 'load-pages-demo') {
@@ -424,6 +472,7 @@ if (isMain) {
       console.error('      node cli.mjs fetch [run_id] [--interval-ms N]');
       console.error('      node cli.mjs sync [--list matrix|benchmark] [--force] [--interval-ms N] [--no-search]');
       console.error('      node cli.mjs check-search [--list matrix|benchmark] [--interval-ms N]');
+      console.error('      node cli.mjs notify [--test | --digest | --dry-run | --setup --token T --chat C]');
       console.error('      node cli.mjs ingest <run_id>');
       console.error('      node cli.mjs load-demo');
       console.error('      node cli.mjs load-reports-demo');

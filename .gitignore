@@ -2,6 +2,7 @@
 data/
 config.json
 access.key
+telegram.json
 public-url.txt
 tunnel.json
 cloudflared.log

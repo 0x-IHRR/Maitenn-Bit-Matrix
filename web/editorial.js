@@ -105,6 +105,41 @@
     const bestLine = best ? `<div class="fine" style="margin-top:10px">当前最佳时段：<b>${esc(best.dayType)} ${esc(best.label)}</b>（中位浏览 ${esc(best.medianViews.toLocaleString('zh-CN'))} · ${best.posts} 帖）</div>` : '';
     return `<div class="slot-grid"><div></div>${headers}${renderRow('工作日', slotData.weekday || [])}${renderRow('周末', slotData.weekend || [])}</div>${bestLine}`;
   }
+  function renderHourlyHeatmap(hourData) {
+    if (!hourData || (!hourData.weekday?.length && !hourData.weekend?.length)) {
+      return '<div class="empty" style="height:120px">暂无时段样本</div>';
+    }
+    const headers = (hourData.weekday || []).map(item => `<div class="hour-hdr">${esc(item.label)}</div>`).join('');
+    const allMedians = [...(hourData.weekday || []), ...(hourData.weekend || [])]
+      .map(item => item.medianViews)
+      .filter(v => typeof v === 'number' && Number.isFinite(v) && v > 0);
+    const maxMed = Math.max(...allMedians, 1);
+    const best = hourData.bestHour;
+    const renderRow = (dayType, rows) => {
+      const cells = rows.map(item => {
+        if (!item.posts || item.medianViews == null) {
+          return `<div class="hour-cell" style="background:rgba(0,0,0,.02);color:var(--t3)"><div class="sv">–</div></div>`;
+        }
+        const ratio = Math.min(1, Math.log10(item.medianViews + 10) / Math.log10(maxMed + 10));
+        const alpha = (0.08 + ratio * 0.68).toFixed(2);
+        const textColor = ratio > 0.62 ? '#fff' : '#7f1d1d';
+        const isBest = best && best.dayType === dayType && best.hour === item.hour;
+        const tip = `${dayType} ${item.label}:00–${item.label}:59（上海时间）· 中位浏览 ${item.medianViews.toLocaleString('zh-CN')} · ${item.posts} 帖${item.avgRate == null ? '' : ` · 均互动 ${item.avgRate}%`}`;
+        return `<div class="hour-cell ${isBest ? 'best' : ''}" style="background:rgba(220,38,38,${alpha});color:${textColor}" title="${esc(tip)}">
+          <div class="sv">${esc(shortNum(item.medianViews))}</div>
+          <div class="sp">${item.posts}${isBest ? '★' : ''}</div>
+        </div>`;
+      }).join('');
+      return `<div class="slot-rowlab">${esc(dayType)}</div>${cells}`;
+    };
+    const bestLine = best ? `<div class="fine" style="margin-top:10px">最热时段（上海时间）：<b>${esc(best.dayType)} ${esc(best.label)}:00</b>（中位浏览 ${esc(best.medianViews.toLocaleString('zh-CN'))} · ${best.posts} 帖）</div>` : '';
+    return `<div class="hour-wrap"><div class="hour-grid"><div></div>${headers}${renderRow('工作日', hourData.weekday || [])}${renderRow('周末', hourData.weekend || [])}</div></div>${bestLine}`;
+  }
+  function permilleText(value) {
+    if (value == null) return '<span style="color:var(--t3)">未获取</span>';
+    const cls = Number(value) >= 10 ? ' class="bm-hi"' : '';
+    return `<span${cls}>${esc(Number(value).toFixed(2))}‰</span>`;
+  }
   function viewOf(O, range = '7d') {
     if (O.matrixViews && O.matrixViews[range]) return O.matrixViews[range];
     const rows = (O.matrix || []).map(row => ({
@@ -139,6 +174,8 @@
     const range = opts.range || '7d';
     const showHandle = opts.showHandle === true;
     const slotScope = opts.slotScope || 'all';
+    const slotLang = opts.slotLang || 'all';
+    const slotMode = opts.slotMode || '24h';
     const showRibbon = opts.showRibbon !== false;
     const view = viewOf(O, range);
     const rows = view.rows || [];
@@ -148,12 +185,16 @@
     }
     const label = view.label || '近 7 天';
     const sum = view.summary || {};
-    const ribbon = showRibbon ? `<div class="algo-ribbon"><span><b>权重备忘</b>：作者回复评论 &gt; 评论 &gt; 转发 / 收藏 &gt; 点赞 · 少带正文外链 · 避开停更后突击连发</span><button type="button" id="hide-algo-ribbon" title="收起">×</button></div>` : '';
+    const ribbon = showRibbon ? `<div class="algo-ribbon"><span><b>权重备忘</b>：作者回复评论 &gt; 评论 &gt; 转发 / 收藏 &gt; 点赞 · 垂类盯紧「藏‰」与精准 #标签 · 避开正文外链与停更突击连发</span><button type="button" id="hide-algo-ribbon" title="收起">×</button></div>` : '';
     const briefingHtml = renderBriefing(O.briefing);
     const tabs = `<div class="ctabs" style="margin:0">${[['1d', '当天'], ['7d', '近 7 天'], ['30d', '近 30 天']].map(([key, text]) => `<button class="ct ${range === key ? 'on' : ''}" type="button" data-matrix-range="${key}">${text}</button>`).join('')}</div>`;
     const idToggle = `<label class="swrow" style="gap:6px;margin:0"><input class="switch" type="checkbox" id="toggle-handle-id" ${showHandle ? 'checked' : ''}><span>显示账号 ID</span></label>`;
     const controls = `<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:14px">${tabs}${idToggle}</div>`;
-    const rateSub = sum.engagementRate == null ? '' : `互动率 ${esc(sum.engagementRate)}%${sum.deepShare == null ? '' : ` · 深互动 ${esc(sum.deepShare)}%`}`;
+    const rateSub = [
+      sum.engagementRate == null ? '' : `互动 ${esc(sum.engagementRate)}%`,
+      sum.bookmarkPermille == null ? '' : `藏 ${esc(Number(sum.bookmarkPermille).toFixed(2))}‰`,
+      sum.deepShare == null ? '' : `深互 ${esc(sum.deepShare)}%`,
+    ].filter(Boolean).join(' · ');
     const viralChip = viralChips({ absolute: sum.viralAbsolute, relative: sum.viralRelative });
     const impSub = [rateSub, viralChip].filter(Boolean).join(' · ');
     const anomSub = sum.anomalyCount ? `${rows.length} 个号 · ${sum.anomalyCount} 个异常提醒` : `${rows.length} 个账号`;
@@ -170,7 +211,9 @@
       <td class="n">${marked(row.posts, row)}</td>
       <td class="n">${marked(row.impressions, row)}</td>
       <td class="n">${marked(row.engagementRate, row, row.engagementRate == null ? '' : '%')}</td>
+      <td class="n">${permilleText(row.bookmarkPermille)}</td>
       <td class="n">${num(row.deepShare, '%')}</td>
+      <td class="n">${row.hashtagRate == null ? '<span style="color:var(--t3)">–</span>' : `${row.hashtagRate}%`}</td>
       <td>${viralCell(row)}</td>
       <td>${stamp(row.dataTime || row.lastSuccess)}</td>
       <td>${anomalyChips(row.anomalies, row.gap)}</td>
@@ -185,15 +228,22 @@
       <td class="n">${num(sum.posts)}</td>
       <td class="n">${num(sum.impressions)}</td>
       <td class="n">${num(sum.engagementRate, '%')}</td>
+      <td class="n">${permilleText(sum.bookmarkPermille)}</td>
       <td class="n">${num(sum.deepShare, '%')}</td>
+      <td></td>
       <td>${viralChip}</td>
       <td></td>
       <td>${sum.anomalyCount ? `<span class="st-chip awaiting_user">${sum.anomalyCount} 项提醒</span>` : ''}</td>
     </tr></tfoot>`;
 
-    const slotScopeTabs = `<div class="ctabs" style="margin:0 0 12px">${[['all', '全部'], ['matrix', '矩阵号'], ['benchmark', '对标号']].map(([k, t]) => `<button class="ct ${slotScope === k ? 'on' : ''}" type="button" data-slot-scope="${k}">${t}</button>`).join('')}</div>`;
-    const slotData = view.timeSlots ? (view.timeSlots[slotScope] || view.timeSlots.all) : null;
-    const slotPanel = view.timeSlots ? `${sec('发帖时段热力矩阵', `${label} · 浏览中位数`)}<div class="panel">${slotScopeTabs}${renderTimeSlotMatrix(slotData)}</div>` : '';
+    const slotScopeTabs = `<div class="ctabs">${[['all', '全部'], ['matrix', '矩阵号'], ['benchmark', '对标号']].map(([k, t]) => `<button class="ct ${slotScope === k ? 'on' : ''}" type="button" data-slot-scope="${k}">${t}</button>`).join('')}</div>`;
+    const slotLangTabs = `<div class="ctabs">${[['all', '全语种'], ['zh', '中文'], ['en', '英文']].map(([k, t]) => `<button class="ct ${slotLang === k ? 'on' : ''}" type="button" data-slot-lang="${k}">${t}</button>`).join('')}</div>`;
+    const slotModeTabs = `<div class="ctabs">${[['24h', '24 小时红热力'], ['6s', '6 档时段']].map(([k, t]) => `<button class="ct ${slotMode === k ? 'on' : ''}" type="button" data-slot-mode="${k}">${t}</button>`).join('')}</div>`;
+    const analysisNode = view.timeAnalysis?.[slotScope]?.[slotLang] || null;
+    const slotBody = analysisNode
+      ? (slotMode === '24h' ? renderHourlyHeatmap(analysisNode.hours24) : renderTimeSlotMatrix(analysisNode.slots6))
+      : renderTimeSlotMatrix(view.timeSlots?.[slotScope] || view.timeSlots?.all);
+    const slotPanel = (view.timeAnalysis || view.timeSlots) ? `${sec('发帖时段热力图', `${label} · 浏览中位数（越红越高）`)}<div class="panel"><div class="slot-bar">${slotScopeTabs}${slotLangTabs}${slotModeTabs}</div>${slotBody}</div>` : '';
 
     return `<div class="h1">矩阵</div>
       ${ribbon}
@@ -201,7 +251,7 @@
       ${controls}
       ${cards}
       ${sec('账号对照', `${rows.length} 个号 · ${label}`)}
-      <div class="panel"><div class="tw"><table><thead><tr><th>账号</th>${idHead}<th>分组</th><th>人设备注</th><th class="n">粉丝</th><th class="n">${label}涨粉</th><th class="n">${label}发帖</th><th class="n">${label}浏览</th><th class="n">互动率</th><th class="n">深互动</th><th>爆款</th><th>数据时间</th><th>状态/异常</th></tr></thead><tbody>${body}</tbody>${foot}</table></div></div>
+      <div class="panel"><div class="tw"><table><thead><tr><th>账号</th>${idHead}<th>分组</th><th>人设备注</th><th class="n">粉丝</th><th class="n">${label}涨粉</th><th class="n">${label}发帖</th><th class="n">${label}浏览</th><th class="n">互动率</th><th class="n">藏‰</th><th class="n">深互动</th><th class="n">#标签</th><th>爆款</th><th>数据时间</th><th>状态/异常</th></tr></thead><tbody>${body}</tbody>${foot}</table></div></div>
       <div class="grid2" style="margin-top:16px">
         <div>${sec(`${label}浏览趋势`)}<div class="panel"><div class="chartbox" id="c-trend"></div></div></div>
         <div>${sec('账号与赛道对比', label)}<div class="panel"><div id="c-compare"></div></div></div>
@@ -404,5 +454,5 @@
       quadEl.innerHTML = svg + '</svg>';
     }
   }
-  window.Editorial = { matrix, drawMatrix, drawPostCharts, renderTimeSlotMatrix, groupPill, anomalyChips };
+  window.Editorial = { matrix, drawMatrix, drawPostCharts, renderTimeSlotMatrix, renderHourlyHeatmap, groupPill, anomalyChips };
 })();

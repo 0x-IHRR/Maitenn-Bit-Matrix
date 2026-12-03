@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { buildTimeSlots, deepEngagementShare, detectAnomalies, postSignals, readBriefing, rollingBaseline, writeBriefing } from '../lib/insights.mjs';
+import { bookmarkPermille, buildHourlyHeatmap, buildTimeSlots, deepEngagementShare, detectAnomalies, detectLang, postSignals, readBriefing, rollingBaseline, writeBriefing } from '../lib/insights.mjs';
 import { openDatabase } from '../lib/db.mjs';
 import { checkSearchVisibility } from '../lib/fetch.mjs';
 
@@ -40,6 +40,22 @@ test('深互动占比、滚动中位基线与帖子信号计算准确', () => {
   assert.equal(base[0].baseline, null);
   assert.equal(base[1].baseline, 200);
   assert.equal(base[2].baseline, 300);
+
+  assert.equal(bookmarkPermille(10000, 160), 16);
+  assert.equal(bookmarkPermille(0, 10), null);
+  assert.equal(detectLang('越界短剧 EP1'), 'zh');
+  assert.equal(detectLang('Bears outdoor video #gay'), 'en');
+
+  const heat = buildHourlyHeatmap([
+    { createdAt: '2026-12-01T14:15:00Z', impressions: 50000, engagementRate: 3 }, // 周二上海 22:15
+    { createdAt: '2026-12-02T14:40:00Z', impressions: 60000, engagementRate: 4 }, // 周三上海 22:40
+    { createdAt: '2026-11-28T06:10:00Z', impressions: 8000, engagementRate: 2 },  // 周六上海 14:10
+  ]);
+  assert.equal(heat.weekday.length, 24);
+  assert.equal(heat.weekend.length, 24);
+  assert.equal(heat.weekday[22].medianViews, 55000);
+  assert.equal(heat.bestHour.dayType, '工作日');
+  assert.equal(heat.bestHour.hour, 22);
 });
 
 test('异常检测能识别搜索不可见、疑似限流与突击连发', () => {
