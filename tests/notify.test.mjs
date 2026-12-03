@@ -67,6 +67,17 @@ test('新评论、爆款起飞、异常告警严格增量推送且不重复轰�
     const digest = formatDailyDigest(db, dir, t2);
     assert.match(digest, /整体收藏率/);
     assert.match(digest, /加发晚间短剧/);
+
+    // 200000 刚好不算 20 万爆款；发送失败不落盘状态，下次可补发
+    const t3 = new Date('2026-12-03T14:00:00Z');
+    db.prepare(`INSERT INTO post_snapshots (post_id, run_id, source, fetched_at, impressions, likes, reposts, replies, quotes, bookmarks) VALUES ('p1', 'r3', 'A', ?, 200000, 100, 10, 6, 0, 150)`).run(t3.toISOString());
+    const failFetch = async () => ({ ok: false, status: 500, json: async () => ({ ok: false, description: 'boom' }) });
+    await assert.rejects(() => dispatchAlerts({ db, dataDir: dir, now: t3, fetchImpl: failFetch }), /500/);
+    // 失败后重试仍能补发（且只有新评论 +2，不含 200000 误报）
+    const retry = await dispatchAlerts({ db, dataDir: dir, now: t3, fetchImpl: mockFetch });
+    assert.equal(retry.sent, 1);
+    assert.match(sentPayloads.at(-1).body.text, /新评论 \+2/);
+    assert.doesNotMatch(sentPayloads.at(-1).body.text, /20万爆款/);
   } finally {
     db.close();
     fs.rmSync(dir, { recursive: true, force: true });

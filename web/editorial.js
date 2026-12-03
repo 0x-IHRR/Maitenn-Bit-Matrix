@@ -336,7 +336,8 @@
     const el = document.querySelector('#c-matrix');
     if (!el) return;
     const colors = ['#4f46e5', '#16a34a', '#0071e3', '#d97706', '#d70015', '#0f766e', '#db2777'];
-    const series = (view.rows || []).map(row => ({
+    const seriesRows = O.matrixViews?.['7d']?.rows || O.matrix || view.rows || [];
+    const series = seriesRows.map(row => ({
       name: accountTitle(row),
       pts: (row.series || []).map(point => [Date.parse(point.at), point.followers]).filter(point => Number.isFinite(point[0]) && point[1] != null),
     })).filter(row => row.pts.length >= 2);
@@ -401,10 +402,11 @@
           if (typeof base === 'number' && Number.isFinite(base)) linePts.push(`${cx.toFixed(1)},${Y(base).toFixed(1)}`);
           const fill = post.viral?.absolute ? '#d70015' : (typeof base === 'number' && base >= 500 && val < base * 0.2 ? '#d97706' : '#4f46e5');
           const tip = `${dayShort(post.createdAt)} · 浏览 ${val.toLocaleString('zh-CN')}${typeof base === 'number' ? ` · 滚动中位 ${base.toLocaleString('zh-CN')}` : ''} · 互动率 ${post.engagementRate == null ? '未获取' : `${post.engagementRate}%`} · ${(post.text || '').slice(0, 30)}`;
+          const href = safeUrl(post.url);
           svg += `<g><title>${esc(tip)}</title>`;
-          if (post.url) svg += `<a href="${esc(post.url)}" target="_blank" rel="noopener noreferrer">`;
+          if (href) svg += `<a href="${href}" target="_blank" rel="noopener noreferrer">`;
           if (h > 0) svg += `<rect x="${(cx - barW / 2).toFixed(1)}" y="${(top + plotH - h).toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="3" fill="${fill}" opacity=".82"/>`;
-          if (post.url) svg += '</a>';
+          if (href) svg += '</a>';
           if (index % labelEvery === 0 || index === recent.length - 1) {
             svg += `<text x="${cx.toFixed(1)}" y="${height - 8}" text-anchor="middle" style="font-size:11px;fill:var(--t3)">${esc(dayShort(post.createdAt))}</text>`;
           }
@@ -446,10 +448,12 @@
         const hiY = p.engagementRate >= medY;
         const color = hiX && hiY ? '#16a34a' : (!hiX && hiY ? '#0071e3' : (hiX && !hiY ? '#d97706' : '#8e8e93'));
         const tip = `${dayShort(p.createdAt)} · 浏览 ${p.impressions.toLocaleString('zh-CN')} · 互动率 ${p.engagementRate}% · 深互动 ${p.deepShare == null ? '未获取' : `${p.deepShare}%`} · ${(p.text || '').slice(0, 36)}`;
+        const href = safeUrl(p.url);
         svg += `<g><title>${esc(tip)}</title>`;
-        if (p.url) svg += `<a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer">`;
+        if (href) svg += `<a href="${href}" target="_blank" rel="noopener noreferrer">`;
         svg += `<circle cx="${X(p.impressions).toFixed(1)}" cy="${Y(p.engagementRate).toFixed(1)}" r="${p.viral?.absolute ? 6 : 4.5}" fill="${color}" stroke="#fff" stroke-width="1.5" opacity=".9"/>`;
-        if (p.url) svg += '</a></g>';
+        if (href) svg += '</a>';
+        svg += '</g>';
       }
       quadEl.innerHTML = svg + '</svg>';
     }

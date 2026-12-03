@@ -74,6 +74,14 @@ test('异常检测能识别搜索不可见、疑似限流与突击连发', () =>
   assert.equal(codes.includes('search_hidden'), true);
   assert.equal(codes.includes('suspected_throttle'), true);
   assert.equal(codes.includes('cadence_burst'), true);
+
+  // 先正常多发、后休更 4 天，不应误报突击连发
+  const reversePosts = Array.from({ length: 6 }, (_, i) => ({
+    createdAt: `2026-11-28T0${i}:00:00Z`,
+    impressions: 1000,
+  }));
+  const reverseTags = detectAnomalies({ search_visible: 1 }, reversePosts, now);
+  assert.equal(reverseTags.some(t => t.code === 'cadence_burst'), false);
 });
 
 test('briefing.json 读写与 checkSearchVisibility 离线闭环', async () => {

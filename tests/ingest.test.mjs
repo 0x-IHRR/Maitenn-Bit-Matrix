@@ -187,7 +187,11 @@ test('翻满 4 页仍有下一页时记为未取全', () => {
 });
 
 test('页面脚本能被浏览器解析', () => {
-  for (const name of ['mt.js', 'editorial.js', 'app.js']) new Function(fs.readFileSync(new URL(`../web/${name}`, import.meta.url), 'utf8'));
+  const names = ['mt.js', 'metrics.js', 'editorial.js', 'app.js'];
+  const sources = names.map(name => fs.readFileSync(new URL(`../web/${name}`, import.meta.url), 'utf8'));
+  for (const src of sources) new Function(src);
+  // 合并校验：确保多个非模块 <script> 共享全局作用域时没有顶层 const/let 重名冲突
+  new Function(sources.join('\n;\n'));
 });
 
 test('夹具入库后矩阵页能读到七个号', () => {

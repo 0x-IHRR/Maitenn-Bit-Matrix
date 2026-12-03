@@ -9,7 +9,7 @@ const sum = (arr, k) => arr.reduce((s, r) => s + (r[k] || 0), 0);
 const PN = { bilibili: 'B站', douyin: '抖音', xhs: '小红书', channels: '视频号', youtube: 'YouTube', x: 'X', instagram: 'Instagram' };
 const LOGO = { x: { d: 'M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.638 7.584H.474l8.6-9.83L0 1.154h7.594l5.243 6.932ZM17.61 20.644h2.039L6.486 3.24H4.298Z', bg: '#16161a', dark: 1 } };
 const logo = (p) => { const l = LOGO[p]; if (!l) return ''; return `<span class="lg" style="--bg:${l.bg}">${l.img ? `<img src="${l.img}" alt="">` : `<svg viewBox="0 0 24 24">${l.stroke ? `<path d="${l.stroke}" fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round"/>` : `<path d="${l.d}" fill="#fff"/>`}</svg>`}</span>`; };
-const safeUrl = (u) => /^https?:\/\//.test(u || '') ? esc(u) : '';
+const safeUrl = (u) => { const s = String(u || '').trim(); return /^https?:\/\//i.test(s) ? esc(s) : ''; };
 const shanghaiParts = (iso) => new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Shanghai', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(iso));
 const when = (iso) => {
   if (!iso) return '';

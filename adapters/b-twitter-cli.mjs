@@ -52,7 +52,7 @@ export function mapUserResult(handle, parsed, fallbackError = '') {
   }
   if (code === 'suspended' || /suspended/i.test(message)) {
     const idMatch = message.match(/\[(\d+)\]/);
-    const detail = idMatch ? message : `User has been suspended: [${idMatch ? idMatch[1] : '0'}] (${message})`;
+    const detail = idMatch ? message : `User has been suspended: [0] (${message})`;
     return {
       user: null,
       error: { title: 'Forbidden', value: handle, detail },

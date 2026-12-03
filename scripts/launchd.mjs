@@ -30,11 +30,14 @@ function envBlock(cfg) {
   ].filter(Boolean);
   const env = {
     HOME: os.homedir(),
+    TZ: 'Asia/Shanghai',
     PATH: [...new Set(pathParts)].join(':'),
     XM_DATA_DIR: cfg.dataDir,
     XM_PORT: String(cfg.port),
     XM_TWITTER_BIN: cfg.twitterBin,
   };
+  if (process.env.XM_TG_BOT_TOKEN) env.XM_TG_BOT_TOKEN = process.env.XM_TG_BOT_TOKEN;
+  if (process.env.XM_TG_CHAT_ID) env.XM_TG_CHAT_ID = process.env.XM_TG_CHAT_ID;
   return Object.entries(env)
     .map(([key, val]) => `    <key>${xmlEsc(key)}</key>\n    <string>${xmlEsc(val)}</string>`)
     .join('\n');
@@ -124,6 +127,30 @@ function launchctl(args) {
   }
 }
 
+function sleepMs(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+function waitPidExit(pidFile, timeoutMs = 3000) {
+  let pid = 0;
+  try { pid = Number(fs.readFileSync(pidFile, 'utf8')); } catch { return; }
+  if (!Number.isInteger(pid) || pid <= 0) return;
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try { process.kill(pid, 0); }
+    catch { return; }
+    sleepMs(100);
+  }
+}
+
+function bootstrapWithRetry(uid, plistFile) {
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    if (launchctl(['bootstrap', `gui/${uid}`, plistFile])) return true;
+    sleepMs(300);
+  }
+  return false;
+}
+
 export function installLaunchd() {
   if (process.platform !== 'darwin') throw new Error('launchd 仅支持 macOS');
   const cfg = resolveConfig();
@@ -138,12 +165,13 @@ export function installLaunchd() {
   launchctl(['bootout', `gui/${uid}/${SERVER_LABEL}`]);
   launchctl(['bootout', `gui/${uid}/${SYNC_LABEL}`]);
   stopServer(cfg.dataDir);
+  waitPidExit(path.join(cfg.dataDir, 'server.pid'), 3000);
 
   fs.writeFileSync(serverFile, serverPlist(cfg), { mode: 0o644 });
   fs.writeFileSync(syncFile, syncPlist(cfg), { mode: 0o644 });
 
-  if (!launchctl(['bootstrap', `gui/${uid}`, serverFile])) throw new Error(`加载 ${SERVER_LABEL} 失败`);
-  if (!launchctl(['bootstrap', `gui/${uid}`, syncFile])) throw new Error(`加载 ${SYNC_LABEL} 失败`);
+  if (!bootstrapWithRetry(uid, serverFile)) throw new Error(`加载 ${SERVER_LABEL} 失败`);
+  if (!bootstrapWithRetry(uid, syncFile)) throw new Error(`加载 ${SYNC_LABEL} 失败`);
 
   console.log(`已安装并启动常驻服务：${serverFile}`);
   console.log(`已安装定时抓取任务（每天 09:35 / 10:05 / 21:35）：${syncFile}`);

@@ -354,14 +354,14 @@ export async function runNotify(flags = {}) {
       console.log('每日简报已发送到 Telegram。');
       return { sent: 1 };
     }
-    const res = await dispatchAlerts({ db, dataDir: cfg.dataDir, dryRun });
+    const res = await dispatchAlerts({ db, dataDir: cfg.dataDir, dryRun, includeDailyDigest: flags['auto-digest'] === true });
     if (dryRun) {
       if (!res.alerts.length) console.log('试运行：当前没有新的评论、爆款或异常提醒。');
       else console.log(res.alerts.map(a => a.text).join('\n\n'));
       return res;
     }
     if (res.skipped) console.log('未配置 Telegram 凭证，已更新本地通知基线但未发送。');
-    else if (res.sent > 0) console.log(`已通过 Telegram 推送 ${res.sent} 条提醒。`);
+    else if (res.sent > 0) console.log(`已通过 Telegram 推送 ${res.sent} 条提醒${res.digestIncluded ? '（含每日简报）' : ''}。`);
     else console.log('没有新的评论、爆款或异常提醒。');
     return res;
   } finally { db.close(); }
@@ -377,7 +377,7 @@ export async function runSync(flags = {}) {
     await runCheckSearch({ ...flags, 'stale-only': flags['with-search'] !== true });
   }
   if (flags['no-notify'] !== true) {
-    try { await runNotify({ ...flags, test: false, digest: false }); }
+    try { await runNotify({ ...flags, test: false, digest: false, 'auto-digest': true }); }
     catch (error) { console.error(`Telegram 提醒跳过：${error.message}`); }
   }
   return { plan, fetched, ingested };
