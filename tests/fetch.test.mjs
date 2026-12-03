@@ -11,7 +11,7 @@ import { buildPlan, writePlan } from '../lib/plan.mjs';
 import { loadMatrix } from '../lib/matrix-query.mjs';
 
 test('b-twitter-cli 能准确映射正常用户、查无此号、封禁与推文指标', () => {
-  assert.deepEqual([...READONLY_SUBCOMMANDS].sort(), ['tweet', 'user', 'user-posts']);
+  assert.deepEqual([...READONLY_SUBCOMMANDS].sort(), ['search', 'tweet', 'user', 'user-posts']);
   assert.deepEqual(parseCliJson('🔐 Getting cookies...\n{"ok":true,"data":{"id":"1"}}'), { ok: true, data: { id: '1' } });
 
   const ok = mapUserResult('AlpitJ', { ok: true, data: { id: '959', screenName: 'AlpitJ', name: '同频短剧', followers: 7, following: 5, tweets: 26 } });

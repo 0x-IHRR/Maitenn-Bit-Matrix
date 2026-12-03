@@ -9,7 +9,7 @@ import { fetchAuthed } from './lib/client.mjs';
 import { parseQuickTunnelUrl, quickTunnelArgs, readTunnel, writeTunnelFiles } from './lib/tunnel.mjs';
 import { openDatabase } from './lib/db.mjs';
 import { buildPlan, readPlan, recordSkip, writePlan } from './lib/plan.mjs';
-import { fetchPlan } from './lib/fetch.mjs';
+import { checkSearchVisibility, fetchPlan } from './lib/fetch.mjs';
 import { ingestRun } from './lib/ingest.mjs';
 import { loadDemo } from './lib/demo.mjs';
 import { loadPagesDemo } from './lib/pages-demo.mjs';
@@ -293,12 +293,46 @@ export async function runFetch(runId, flags = {}) {
   return result;
 }
 
+export async function runCheckSearch(flags = {}) {
+  const { cfg, db } = openConfigured(flags);
+  try {
+    const rows = db.prepare(`SELECT handle, list, status, search_checked_at FROM watchlist WHERE enabled=1 AND status NOT IN ('removed','dead','suspended','not_found','invalid_handle')`).all();
+    const listFilter = flags.list || null;
+    const staleOnly = flags['stale-only'] === true;
+    const cutoff = Date.now() - 24 * 3600e3;
+    const targets = rows
+      .filter(row => !listFilter || row.list === listFilter)
+      .filter(row => !staleOnly || !row.search_checked_at || Date.parse(row.search_checked_at) < cutoff)
+      .map(row => row.handle);
+    if (!targets.length) {
+      console.log('搜索可见性抽检：没有需要检查的账号。');
+      return { calls: 0, results: [] };
+    }
+    const intervalMs = flags['interval-ms'] != null ? Number(flags['interval-ms']) : 3000;
+    const res = await checkSearchVisibility({
+      db,
+      handles: targets,
+      twitterBin: flags['twitter-bin'] || cfg.twitterBin,
+      intervalMs: Number.isFinite(intervalMs) ? intervalMs : 3000,
+      onProgress: (line) => console.log(line),
+    });
+    for (const item of res.results) {
+      const tag = item.visible === true ? '可见' : item.visible === false ? '搜索不可见' : `失败(${item.error})`;
+      console.log(`@${item.handle}：${tag}`);
+    }
+    return res;
+  } finally { db.close(); }
+}
+
 export async function runSync(flags = {}) {
   const plan = runPlan(flags);
   if (plan.action !== 'run') return { plan, fetched: null, ingested: null };
   const fetched = await runFetch(plan.run_id, flags);
   if (fetched.skipped) return { plan, fetched, ingested: null };
   const ingested = runIngest(plan.run_id, flags);
+  if (flags['no-search'] !== true) {
+    await runCheckSearch({ ...flags, 'stale-only': flags['with-search'] !== true });
+  }
   return { plan, fetched, ingested };
 }
 
@@ -322,6 +356,7 @@ if (isMain) {
     else if (command === 'plan') runPlan(flags);
     else if (command === 'fetch') await runFetch(arg, flags);
     else if (command === 'sync') await runSync(flags);
+    else if (command === 'check-search') await runCheckSearch(flags);
     else if (command === 'ingest') runIngest(arg, flags);
     else if (command === 'load-demo') runDemo(flags);
     else if (command === 'load-pages-demo') {
@@ -387,7 +422,8 @@ if (isMain) {
     else {
       console.error('用法：node cli.mjs plan [--list matrix|benchmark] [--day-left N] [--minute-left N] [--at ISO] [--force]');
       console.error('      node cli.mjs fetch [run_id] [--interval-ms N]');
-      console.error('      node cli.mjs sync [--list matrix|benchmark] [--force] [--interval-ms N]');
+      console.error('      node cli.mjs sync [--list matrix|benchmark] [--force] [--interval-ms N] [--no-search]');
+      console.error('      node cli.mjs check-search [--list matrix|benchmark] [--interval-ms N]');
       console.error('      node cli.mjs ingest <run_id>');
       console.error('      node cli.mjs load-demo');
       console.error('      node cli.mjs load-reports-demo');

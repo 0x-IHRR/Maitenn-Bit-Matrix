@@ -8,7 +8,8 @@ import { openDatabase } from './lib/db.mjs';
 import { COOKIE_NAME, cookieHeader, ensureAccessKey, keyEqual, readCookie } from './lib/auth.mjs';
 import { requestAllowed } from './lib/guard.mjs';
 import { readTunnel } from './lib/tunnel.mjs';
-import { loadMatrixBundle, loadPosts } from './lib/matrix-query.mjs';
+import { readBriefing } from './lib/insights.mjs';
+import { loadAccountAnalytics, loadMatrixBundle, loadPosts } from './lib/matrix-query.mjs';
 import { loadStoredReports, rebuildReports } from './lib/reports.mjs';
 import { backupDatabase } from './lib/backup.mjs';
 import { LIMITS } from './lib/plan.mjs';
@@ -109,6 +110,8 @@ function statusBody(dataDir, db) {
     })),
     matrix,
     matrixViews,
+    accountAnalytics: loadAccountAnalytics(db, now, posts),
+    briefing: readBriefing(dataDir),
     reports: reportsFor(db, now),
     health: { issues },
   };

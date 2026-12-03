@@ -3,11 +3,16 @@ let S = null;
 let after = () => {};
 let reportKind = 'day';
 let matrixRange = '7d';
+let slotScope = 'all';
 let showHandle = (() => {
   try { return localStorage.getItem('xm_show_handle') === '1'; }
   catch { return false; }
 })();
-const tile = (lab, val, sub = '') => `<div class="panel tile"><div class="lab">${lab}</div><div class="val">${val}</div>${sub ? `<div class="dl">${sub}</div>` : ''}</div>`;
+let showRibbon = (() => {
+  try { return localStorage.getItem('xm_hide_ribbon') !== '1'; }
+  catch { return true; }
+})();
+const tile = (lab, val, sub = '', cls = '') => `<div class="panel tile ${cls}"><div class="lab">${lab}</div><div class="val">${val}</div>${sub ? `<div class="dl">${sub}</div>` : ''}</div>`;
 const sec = (title, note = '') => `<div class="sec"><h2>${title}</h2><span class="note">${note}</span></div>`;
 
 function nameOf(handle, fallback = '') {
@@ -22,26 +27,49 @@ function accountCell(handle, displayName = '') {
 }
 
 function vMatrix() {
-  after = () => Editorial.drawMatrix(S, { range: matrixRange, showHandle });
-  return Editorial.matrix(S, { range: matrixRange, showHandle });
+  after = () => Editorial.drawMatrix(S, { range: matrixRange, showHandle, slotScope });
+  return Editorial.matrix(S, { range: matrixRange, showHandle, slotScope, showRibbon });
 }
 function kindLabel(kind) {
   return { original: '原创', quote: '引用', self_reply: '串推' }[kind] || kind || '未获取';
+}
+function renderMixPanel(acct, posts) {
+  const sum = (key) => posts.reduce((acc, p) => acc + (Number(p[key]) || 0), 0);
+  const replies = acct?.replies ?? sum('replies');
+  const reposts = (acct?.reposts ?? sum('reposts')) + (acct?.quotes ?? sum('quotes'));
+  const bookmarks = acct?.bookmarks ?? sum('bookmarks');
+  const likes = acct?.likes ?? sum('likes');
+  const total = replies + reposts + bookmarks + likes;
+  if (total <= 0) return '';
+  const items = [
+    ['评论', replies, '#16a34a'],
+    ['转发/引用', reposts, '#4f46e5'],
+    ['收藏', bookmarks, '#0f766e'],
+    ['点赞', likes, '#94a3b8'],
+  ];
+  const bar = items.map(([, val, color]) => val > 0 ? `<div style="width:${(val / total * 100).toFixed(1)}%;background:${color}"></div>` : '').join('');
+  const leg = items.map(([lab, val, color]) => `<span><i style="background:${color}"></i>${lab} <b>${val.toLocaleString('zh-CN')}</b> (${Math.round(val / total * 100)}%)</span>`).join('');
+  return `${sec('互动构成', acct?.deepShare == null ? '' : `深互动占比 ${acct.deepShare}%`)}
+    <div class="panel"><div class="mix-bar">${bar}</div><div class="mix-leg">${leg}</div></div>`;
 }
 function vPosts(handle) {
   const all = S.posts || [];
   const posts = handle ? all.filter(post => post.handle === handle) : all;
   const view30 = S.matrixViews?.['30d']?.rows || S.matrix || [];
   const acct = handle ? view30.find(row => row.identity === handle) : null;
+  const diag = handle ? (S.accountAnalytics?.[handle] || null) : null;
   const title = handle ? nameOf(handle, acct?.displayName || '') : '全部账号';
   const idBadge = handle && showHandle && title !== `@${handle}` ? ` · @${esc(handle)}` : '';
   const idToggle = `<label class="swrow" style="gap:6px;margin:0"><input class="switch" type="checkbox" id="toggle-handle-id" ${showHandle ? 'checked' : ''}><span>显示账号 ID</span></label>`;
+  const metaBadges = acct ? `<div style="display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px">${Editorial.groupPill(acct.group, acct.list)}${acct.anomalies?.length || acct.gap ? Editorial.anomalyChips(acct.anomalies, acct.gap) : ''}</div>` : '';
 
-  const cards = handle && acct ? `<div class="grid g4">${tile('当前粉丝', metricText(acct.followers))}${tile('近 30 天发帖', metricText(acct.posts ?? posts.length))}${tile('近 30 天浏览', metricText(acct.impressions))}${tile('整体互动率', acct.engagementRate == null ? '未获取' : `${esc(acct.engagementRate)}%`)}</div>` : '';
+  const cards = handle && acct ? `<div class="grid g4">${tile('当前粉丝', metricText(acct.followers), '', 'accent-blue')}${tile('近 30 天发帖', metricText(acct.posts ?? posts.length), '', 'accent-indigo')}${tile('近 30 天浏览', metricText(acct.impressions), '', 'accent-amber')}${tile('整体互动率', acct.engagementRate == null ? '未获取' : `${esc(acct.engagementRate)}%`, acct.deepShare == null ? '' : `深互动 ${esc(acct.deepShare)}%`, 'accent-green')}</div>` : '';
   const charts = posts.length ? `<div class="grid2" style="margin-top:16px">
-      <div>${sec('单帖浏览走势', '最近 20 条')}<div class="panel"><div class="chartbox" id="c-post-bars"></div></div></div>
+      <div>${sec('单帖浏览走势', '最近 20 条 · 含滚动中位基线')}<div class="panel"><div class="chartbox" id="c-post-bars"></div></div></div>
       <div>${sec('浏览量 × 互动率', '中位数四象限')}<div class="panel"><div class="chartbox" id="c-post-quad"></div></div></div>
     </div>` : '';
+  const mixPanel = handle ? renderMixPanel(acct, posts) : '';
+  const slotPanel = handle && diag?.timeSlots ? `${sec('单号发帖时段热力矩阵', '近 30 天 · 浏览中位数')}<div class="panel">${Editorial.renderTimeSlotMatrix(diag.timeSlots)}</div>` : '';
 
   const body = posts.map(post => `<tr>
       <td>${accountCell(post.handle, post.displayName)}</td>
@@ -58,11 +86,14 @@ function vPosts(handle) {
       <td>${post.createdAt ? when(post.createdAt) : (post.dataTime ? when(post.dataTime) : '未获取')}</td>
     </tr>`).join('') || '<tr><td colspan="12"><div class="empty" style="height:24vh">还没有帖子。</div></td></tr>';
 
-  after = () => { if (posts.length && Editorial.drawPostCharts) Editorial.drawPostCharts(posts); };
+  after = () => { if (posts.length && Editorial.drawPostCharts) Editorial.drawPostCharts(posts, diag?.baselines || {}); };
   return `<div class="h1">${esc(title)}${idBadge}</div>
-    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:14px"><a href="#/matrix">← 返回矩阵</a>${idToggle}</div>
+    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:10px"><a href="#/matrix">← 返回矩阵</a>${idToggle}</div>
+    ${metaBadges}
     ${cards}
     ${charts}
+    ${mixPanel}
+    ${slotPanel}
     ${sec('帖子明细', `${posts.length} 条`)}
     <div class="panel"><div class="tw"><table><thead><tr><th>账号</th><th>类型</th><th>正文</th><th>爆款</th><th class="n">浏览</th><th class="n">互动率</th><th class="n">赞</th><th class="n">转</th><th class="n">评</th><th class="n">引用</th><th class="n">收藏</th><th>发布时间</th></tr></thead><tbody>${body}</tbody></table></div></div>`;
 }
@@ -90,7 +121,7 @@ function vTraffic() {
   const rows = report.rows || [];
   const body = rows.map(row => `<tr>
       <td>${accountCell(row.handle, row.displayName)}</td>
-      <td>${esc(row.group) || '未分组'}</td>
+      <td>${Editorial.groupPill(row.group)}</td>
       <td class="n">${metricCell(row.followers)}</td>
       <td class="n">${growthText(row.growth)}</td>
       <td class="n">${row.posts.original} / ${row.posts.quote} / ${row.posts.self_reply}</td>
@@ -103,7 +134,7 @@ function vTraffic() {
   const medianHead = report.kind === 'day' ? '' : '<th class="n">浏览中位数</th>';
   const medianNote = report.kind !== 'day' && report.median != null ? `<p class="fine">每帖浏览中位数 ${Number(report.median).toLocaleString('zh-CN')}。</p>` : '';
   return `<div class="h1">${reportName(report.kind)}</div><p class="lead">${esc(report.label)}</p>
-    <div class="grid g4">${tile('在线 / 失效', `${fmt(report.accountsOnline)} / ${fmt(report.accountsDead)}`)}${tile('发帖', fmt(report.posts), `原创 ${fmt(report.kinds.original)} · 引用 ${fmt(report.kinds.quote)} · 串推 ${fmt(report.kinds.self_reply)}`)}${tile('浏览', metricText(report.impressions), compareText(report))}${tile('涨粉', growthText(report.growth), `粉丝 ${metricText(report.followers)}`)}</div>
+    <div class="grid g4">${tile('在线 / 失效', `${fmt(report.accountsOnline)} / ${fmt(report.accountsDead)}`, '', 'accent-blue')}${tile('发帖', fmt(report.posts), `原创 ${fmt(report.kinds.original)} · 引用 ${fmt(report.kinds.quote)} · 串推 ${fmt(report.kinds.self_reply)}`, 'accent-indigo')}${tile('浏览', metricText(report.impressions), compareText(report), 'accent-amber')}${tile('涨粉', growthText(report.growth), `粉丝 ${metricText(report.followers)}`, 'accent-green')}</div>
     ${sec(reportName(report.kind), viralChips({ absolute: report.viralAbsolute, relative: report.viralRelative }))}
     <div class="panel">${tabs}${button}
       <div class="tw"><table><thead><tr><th>账号</th><th>分组</th><th class="n">粉丝</th><th class="n">涨粉</th><th class="n">原创/引用/串推</th><th class="n">浏览</th><th class="n">互动率</th><th>最高曝光帖</th><th>爆款</th>${medianHead}</tr></thead><tbody>${body}</tbody></table></div>
@@ -131,8 +162,8 @@ function vWatchlist() {
   const active = rows.filter(row => row.enabled && row.status !== 'removed').length;
   const body = rows.map(row => `<tr>
       <td><b>${esc(row.display_name || `@${row.handle}`)}</b><div class="fine">@${esc(row.handle)}</div></td>
-      <td>${row.list === 'benchmark' ? '对标' : '矩阵'}</td>
-      <td>${esc(row.group) || '–'}</td>
+      <td>${row.list === 'benchmark' ? '<span class="grp-pill grp-bench">对标</span>' : '<span class="grp-pill grp-drama">矩阵</span>'}</td>
+      <td>${Editorial.groupPill(row.group, row.list)}</td>
       <td>${esc(row.display_name) || '–'}</td>
       <td><label class="swrow"><input class="switch" type="checkbox" data-enable="${esc(row.handle)}" ${row.enabled ? 'checked' : ''} ${row.status === 'removed' ? 'disabled' : ''}><span>${row.enabled ? '启用' : '停用'}</span></label></td>
       <td>${esc(row.note) || '–'}</td>
@@ -183,7 +214,7 @@ function vSystem() {
   const conflictRows = conflicts.length ? conflicts.map(() => '<div class="prow pl-row"><span class="st-chip awaiting_user"><i>!</i>冲突</span></div>').join('') : '<div class="fine">没有冲突副本</div>';
   return `<div class="h1">系统</div>
     ${healthNotices(S.health || {})}
-    <div class="grid g4">${tile('今日已用', quota.dayUsed == null ? '未获取' : fmt(quota.dayUsed))}${tile('今日剩余', metricText(quota.dayLeft))}${tile('本分钟剩余', metricText(quota.minuteLeft), `上限 ${fmt(quota.minuteCap)}`)}${tile('失效账号', fmt(dead.length))}</div>
+    <div class="grid g4">${tile('今日已用', quota.dayUsed == null ? '未获取' : fmt(quota.dayUsed), '', 'accent-blue')}${tile('今日剩余', metricText(quota.dayLeft), '', 'accent-green')}${tile('本分钟剩余', metricText(quota.minuteLeft), `上限 ${fmt(quota.minuteCap)}`, 'accent-indigo')}${tile('失效账号', fmt(dead.length), '', 'accent-amber')}</div>
     ${sec('最近运行', `${runs.length} 条`)}
     <div class="panel">${runRows}</div>
     ${sec('失效账号', `${dead.length} 个`)}
@@ -211,9 +242,21 @@ async function load() {
   }
 }
 document.addEventListener('click', async (event) => {
+  if (event.target.id === 'hide-algo-ribbon') {
+    showRibbon = false;
+    try { localStorage.setItem('xm_hide_ribbon', '1'); } catch { /* 忽略 */ }
+    render();
+    return;
+  }
   const rangeTab = event.target.closest('[data-matrix-range]');
   if (rangeTab) {
     matrixRange = rangeTab.dataset.matrixRange;
+    render();
+    return;
+  }
+  const scopeTab = event.target.closest('[data-slot-scope]');
+  if (scopeTab) {
+    slotScope = scopeTab.dataset.slotScope;
     render();
     return;
   }

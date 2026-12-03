@@ -18,6 +18,7 @@
     "ensure": "node cli.mjs ensure-server",
     "stop": "node cli.mjs stop",
     "sync": "node cli.mjs sync",
+    "check-search": "node cli.mjs check-search",
     "launchd:install": "node scripts/launchd.mjs install",
     "launchd:uninstall": "node scripts/launchd.mjs uninstall",
     "test": "node --test tests/*.test.mjs"

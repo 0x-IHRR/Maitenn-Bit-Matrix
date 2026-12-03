@@ -1,8 +1,8 @@
-// 矩阵总览、汇总行、周期切换与纯 SVG 决策图（趋势 / 账号对比 / 粉丝走势 / 单号诊断）。
+// 矩阵总览、汇总行、周期切换、时段热力矩阵、异常标签与纯 SVG 决策图（含滚动中位基线）。
 (() => {
   const esc = (value) => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const sec = (title, note = '') => `<div class="sec"><h2>${esc(title)}</h2><span class="note">${note}</span></div>`;
-  const tile = (lab, val, sub = '') => `<div class="panel tile"><div class="lab">${lab}</div><div class="val">${val}</div>${sub ? `<div class="dl">${sub}</div>` : ''}</div>`;
+  const tile = (lab, val, sub = '', cls = '') => `<div class="panel tile ${cls}"><div class="lab">${lab}</div><div class="val">${val}</div>${sub ? `<div class="dl">${sub}</div>` : ''}</div>`;
   function num(value, suffix = '') {
     if (value == null) return '<span style="color:var(--t3)">未获取</span>';
     return `${esc(Number(value).toLocaleString('zh-CN'))}${suffix}`;
@@ -40,8 +40,70 @@
   function viralCell(row) {
     return viralChips({ absolute: row.viralAbsolute, relative: row.viralRelative });
   }
+  function groupPill(group, list = 'matrix') {
+    const label = group || '未分组';
+    let cls = 'grp-other';
+    if (list === 'benchmark' || String(label).includes('对标')) cls = 'grp-bench';
+    else if (String(label).includes('短剧')) cls = 'grp-drama';
+    else if (String(label).includes('真人')) cls = 'grp-human';
+    return `<span class="grp-pill ${cls}">${esc(label)}</span>`;
+  }
+  function anomalyChips(anomalies = [], gap = '') {
+    const parts = [];
+    for (const item of anomalies || []) {
+      const cls = item.level === 'bad' ? 'failed' : 'awaiting_user';
+      parts.push(`<span class="st-chip ${cls}" title="${esc(item.detail || '')}"><i>!</i>${esc(item.label)}</span>`);
+    }
+    if (gap) parts.push(`<span class="st-chip idle">${esc(gap)}</span>`);
+    if (!parts.length) return '<span style="color:var(--t3)">–</span>';
+    return `<div class="anom-wrap">${parts.join('')}</div>`;
+  }
   function accountTitle(row) {
     return row.displayName || `@${row.identity}`;
+  }
+  function renderBriefing(briefing) {
+    if (!briefing) return '';
+    const listHtml = (items) => `<ul>${items.map(text => `<li>${esc(text)}</li>`).join('')}</ul>`;
+    const cols = [
+      briefing.doMore?.length ? `<div class="briefing-box more"><b>建议增加</b>${listHtml(briefing.doMore)}</div>` : '',
+      briefing.doLess?.length ? `<div class="briefing-box less"><b>建议减少</b>${listHtml(briefing.doLess)}</div>` : '',
+      briefing.watch?.length ? `<div class="briefing-box watch"><b>重点观察</b>${listHtml(briefing.watch)}</div>` : '',
+    ].filter(Boolean).join('');
+    return `<div class="panel briefing-card">
+      <div class="briefing-head"><h3>明日运营建议</h3><span>${esc(briefing.date || '')}</span></div>
+      ${briefing.headline ? `<div style="font-size:13.5px;color:var(--t1)">${esc(briefing.headline)}</div>` : ''}
+      ${cols ? `<div class="briefing-cols">${cols}</div>` : ''}
+    </div>`;
+  }
+  function renderTimeSlotMatrix(slotData) {
+    if (!slotData || (!slotData.weekday?.length && !slotData.weekend?.length)) {
+      return '<div class="empty" style="height:120px">暂无时段样本</div>';
+    }
+    const headers = (slotData.weekday || []).map(item => `<div class="slot-hdr">${esc(item.label.replace(' ', '<br>'))}</div>`).join('').replaceAll('&lt;br&gt;', '<br>');
+    const allMedians = [...(slotData.weekday || []), ...(slotData.weekend || [])]
+      .map(item => item.medianViews)
+      .filter(v => typeof v === 'number' && Number.isFinite(v) && v > 0);
+    const maxMed = Math.max(...allMedians, 1);
+    const best = slotData.bestSlot;
+    const renderRow = (dayType, rows) => {
+      const cells = rows.map(item => {
+        if (!item.posts || item.medianViews == null) {
+          return `<div class="slot-cell" style="background:rgba(0,0,0,.02);color:var(--t3)"><div class="sv">–</div><div class="sp">${item.posts ? `${item.posts}帖` : ''}</div></div>`;
+        }
+        const ratio = Math.min(1, Math.log10(item.medianViews + 10) / Math.log10(maxMed + 10));
+        const alpha = (0.09 + ratio * 0.34).toFixed(2);
+        const textColor = ratio > 0.72 ? '#1e3a8a' : '#1d1d1f';
+        const isBest = best && best.dayType === dayType && best.key === item.key;
+        const tip = `${dayType} ${item.label} · 浏览中位数 ${item.medianViews.toLocaleString('zh-CN')} · ${item.posts} 帖${item.avgRate == null ? '' : ` · 均互动 ${item.avgRate}%`}`;
+        return `<div class="slot-cell ${isBest ? 'best' : ''}" style="background:rgba(79,70,229,${alpha});color:${textColor}" title="${esc(tip)}">
+          <div class="sv">${esc(shortNum(item.medianViews))}</div>
+          <div class="sp">${item.posts}帖${isBest ? ' ★' : ''}</div>
+        </div>`;
+      }).join('');
+      return `<div class="slot-rowlab">${esc(dayType)}</div>${cells}`;
+    };
+    const bestLine = best ? `<div class="fine" style="margin-top:10px">当前最佳时段：<b>${esc(best.dayType)} ${esc(best.label)}</b>（中位浏览 ${esc(best.medianViews.toLocaleString('zh-CN'))} · ${best.posts} 帖）</div>` : '';
+    return `<div class="slot-grid"><div></div>${headers}${renderRow('工作日', slotData.weekday || [])}${renderRow('周末', slotData.weekend || [])}</div>${bestLine}`;
   }
   function viewOf(O, range = '7d') {
     if (O.matrixViews && O.matrixViews[range]) return O.matrixViews[range];
@@ -50,6 +112,7 @@
       growth: row.growth ?? row.growth7 ?? null,
       posts: row.posts ?? row.posts7 ?? null,
       impressions: row.impressions ?? row.impressions7 ?? null,
+      anomalies: row.anomalies || [],
     }));
     return {
       range,
@@ -62,16 +125,21 @@
         posts: rows.some(r => r.posts != null) ? rows.reduce((s, r) => s + (r.posts || 0), 0) : null,
         impressions: rows.some(r => r.impressions != null) ? rows.reduce((s, r) => s + (r.impressions || 0), 0) : null,
         engagementRate: null,
+        deepShare: null,
         viralAbsolute: rows.reduce((s, r) => s + (r.viralAbsolute || 0), 0),
         viralRelative: rows.reduce((s, r) => s + (r.viralRelative || 0), 0),
+        anomalyCount: rows.filter(r => (r.anomalies || []).length).length,
         groups: [],
       },
       trend: [],
+      timeSlots: null,
     };
   }
   function matrix(O, opts = {}) {
     const range = opts.range || '7d';
     const showHandle = opts.showHandle === true;
+    const slotScope = opts.slotScope || 'all';
+    const showRibbon = opts.showRibbon !== false;
     const view = viewOf(O, range);
     const rows = view.rows || [];
     if (!rows.length) {
@@ -80,28 +148,32 @@
     }
     const label = view.label || '近 7 天';
     const sum = view.summary || {};
+    const ribbon = showRibbon ? `<div class="algo-ribbon"><span><b>权重备忘</b>：作者回复评论 &gt; 评论 &gt; 转发 / 收藏 &gt; 点赞 · 少带正文外链 · 避开停更后突击连发</span><button type="button" id="hide-algo-ribbon" title="收起">×</button></div>` : '';
+    const briefingHtml = renderBriefing(O.briefing);
     const tabs = `<div class="ctabs" style="margin:0">${[['1d', '当天'], ['7d', '近 7 天'], ['30d', '近 30 天']].map(([key, text]) => `<button class="ct ${range === key ? 'on' : ''}" type="button" data-matrix-range="${key}">${text}</button>`).join('')}</div>`;
     const idToggle = `<label class="swrow" style="gap:6px;margin:0"><input class="switch" type="checkbox" id="toggle-handle-id" ${showHandle ? 'checked' : ''}><span>显示账号 ID</span></label>`;
     const controls = `<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:14px">${tabs}${idToggle}</div>`;
-    const rateSub = sum.engagementRate == null ? '' : `整体互动率 ${esc(sum.engagementRate)}%`;
+    const rateSub = sum.engagementRate == null ? '' : `互动率 ${esc(sum.engagementRate)}%${sum.deepShare == null ? '' : ` · 深互动 ${esc(sum.deepShare)}%`}`;
     const viralChip = viralChips({ absolute: sum.viralAbsolute, relative: sum.viralRelative });
     const impSub = [rateSub, viralChip].filter(Boolean).join(' · ');
-    const cards = `<div class="grid g4">${tile('总粉丝', num(sum.followers), `${rows.length} 个账号`)}${tile(`${label}涨粉`, delta(sum.growth))}${tile(`${label}发帖`, num(sum.posts))}${tile(`${label}浏览`, num(sum.impressions), impSub)}</div>`;
+    const anomSub = sum.anomalyCount ? `${rows.length} 个号 · ${sum.anomalyCount} 个异常提醒` : `${rows.length} 个账号`;
+    const cards = `<div class="grid g4">${tile('总粉丝', num(sum.followers), anomSub, 'accent-blue')}${tile(`${label}涨粉`, delta(sum.growth), '', 'accent-green')}${tile(`${label}发帖`, num(sum.posts), '', 'accent-indigo')}${tile(`${label}浏览`, num(sum.impressions), impSub, 'accent-amber')}</div>`;
 
     const idHead = showHandle ? '<th>账号 ID</th>' : '';
     const body = rows.map(row => `<tr>
       <td><a href="#/posts/${encodeURIComponent(row.identity)}"><b>${esc(accountTitle(row))}</b></a></td>
       ${showHandle ? `<td class="fine">@${esc(row.identity)}</td>` : ''}
-      <td>${esc(row.group) || '<span style="color:var(--t3)">未分组</span>'}</td>
+      <td>${groupPill(row.group, row.list)}</td>
       <td>${row.note ? esc(row.note) : '<span style="color:var(--t3)">未填写</span>'}</td>
       <td class="n">${marked(row.followers, row)}</td>
       <td class="n">${row.growth == null ? marked(null, row) : `${delta(row.growth)}${row.dataTime ? `<div class="fine">${when(row.dataTime)}</div>` : ''}`}</td>
       <td class="n">${marked(row.posts, row)}</td>
       <td class="n">${marked(row.impressions, row)}</td>
       <td class="n">${marked(row.engagementRate, row, row.engagementRate == null ? '' : '%')}</td>
+      <td class="n">${num(row.deepShare, '%')}</td>
       <td>${viralCell(row)}</td>
       <td>${stamp(row.dataTime || row.lastSuccess)}</td>
-      <td>${row.gap ? esc(row.gap) : '<span style="color:var(--t3)">–</span>'}</td>
+      <td>${anomalyChips(row.anomalies, row.gap)}</td>
     </tr>`).join('');
     const foot = `<tfoot><tr style="font-weight:600;background:rgba(0,0,0,.025)">
       <td>合计</td>
@@ -113,20 +185,28 @@
       <td class="n">${num(sum.posts)}</td>
       <td class="n">${num(sum.impressions)}</td>
       <td class="n">${num(sum.engagementRate, '%')}</td>
+      <td class="n">${num(sum.deepShare, '%')}</td>
       <td>${viralChip}</td>
       <td></td>
-      <td></td>
+      <td>${sum.anomalyCount ? `<span class="st-chip awaiting_user">${sum.anomalyCount} 项提醒</span>` : ''}</td>
     </tr></tfoot>`;
 
+    const slotScopeTabs = `<div class="ctabs" style="margin:0 0 12px">${[['all', '全部'], ['matrix', '矩阵号'], ['benchmark', '对标号']].map(([k, t]) => `<button class="ct ${slotScope === k ? 'on' : ''}" type="button" data-slot-scope="${k}">${t}</button>`).join('')}</div>`;
+    const slotData = view.timeSlots ? (view.timeSlots[slotScope] || view.timeSlots.all) : null;
+    const slotPanel = view.timeSlots ? `${sec('发帖时段热力矩阵', `${label} · 浏览中位数`)}<div class="panel">${slotScopeTabs}${renderTimeSlotMatrix(slotData)}</div>` : '';
+
     return `<div class="h1">矩阵</div>
+      ${ribbon}
+      ${briefingHtml}
       ${controls}
       ${cards}
       ${sec('账号对照', `${rows.length} 个号 · ${label}`)}
-      <div class="panel"><div class="tw"><table><thead><tr><th>账号</th>${idHead}<th>分组</th><th>人设备注</th><th class="n">粉丝</th><th class="n">${label}涨粉</th><th class="n">${label}发帖</th><th class="n">${label}浏览</th><th class="n">互动率</th><th>爆款</th><th>数据时间</th><th>缺口</th></tr></thead><tbody>${body}</tbody>${foot}</table></div></div>
+      <div class="panel"><div class="tw"><table><thead><tr><th>账号</th>${idHead}<th>分组</th><th>人设备注</th><th class="n">粉丝</th><th class="n">${label}涨粉</th><th class="n">${label}发帖</th><th class="n">${label}浏览</th><th class="n">互动率</th><th class="n">深互动</th><th>爆款</th><th>数据时间</th><th>状态/异常</th></tr></thead><tbody>${body}</tbody>${foot}</table></div></div>
       <div class="grid2" style="margin-top:16px">
         <div>${sec(`${label}浏览趋势`)}<div class="panel"><div class="chartbox" id="c-trend"></div></div></div>
         <div>${sec('账号与赛道对比', label)}<div class="panel"><div id="c-compare"></div></div></div>
       </div>
+      ${slotPanel}
       <div id="sec-followers">${sec('粉丝走势')}<div class="panel"><div class="chartbox" id="c-matrix"></div></div></div>`;
   }
   function niceScale(peak) {
@@ -164,7 +244,7 @@
       const val = item.impressions || 0;
       const y = Y(val);
       const h = Math.max(val > 0 ? 2 : 0, top + plotH - y);
-      const fill = val > 200000 ? '#d70015' : '#0071e3';
+      const fill = val > 200000 ? '#d70015' : '#4f46e5';
       svg += `<g><title>${esc(item.label)} · 浏览 ${val.toLocaleString('zh-CN')} · 发帖 ${item.posts}</title>`;
       if (h > 0) svg += `<rect x="${(cx - barW / 2).toFixed(1)}" y="${(top + plotH - h).toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="3" fill="${fill}" opacity=".85"/>`;
       if (item.posts > 0 && data.length <= 10) {
@@ -186,17 +266,17 @@
     const bars = rows.map(row => {
       const val = row.impressions || 0;
       const pct = val > 0 ? Math.max(3, Math.round(val / maxVal * 100)) : 0;
-      const color = val > 200000 ? '#d70015' : '#0071e3';
+      const color = val > 200000 ? '#d70015' : (String(row.group || '').includes('短剧') ? '#4f46e5' : (String(row.group || '').includes('真人') ? '#d97706' : '#0f766e'));
       return `<div style="margin-bottom:10px">
-        <div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:4px">
-          <a href="#/posts/${encodeURIComponent(row.identity)}"><b>${esc(accountTitle(row))}</b></a>
+        <div style="display:flex;justify-content:space-between;align-items:center;font-size:13px;margin-bottom:4px;gap:8px">
+          <span><a href="#/posts/${encodeURIComponent(row.identity)}"><b>${esc(accountTitle(row))}</b></a> ${groupPill(row.group, row.list)}</span>
           <span style="color:var(--t2)">${row.impressions == null ? '未获取' : esc(Number(row.impressions).toLocaleString('zh-CN'))}${row.posts != null ? ` · ${row.posts}帖` : ''}</span>
         </div>
         <div style="height:8px;background:rgba(0,0,0,.06);border-radius:99px;overflow:hidden"><div style="width:${pct}%;height:100%;background:${color};border-radius:99px"></div></div>
       </div>`;
     }).join('');
     const groups = (view.summary?.groups || []);
-    const groupHtml = groups.length > 1 ? `<div style="border-top:1px solid rgba(0,0,0,.07);margin-top:12px;padding-top:10px;display:flex;flex-wrap:wrap;gap:12px;font-size:12px;color:var(--t2)">${groups.map(g => `<span><b>${esc(g.group)}</b>（${g.accounts}号）· 浏览 ${g.impressions == null ? '未获取' : esc(Number(g.impressions).toLocaleString('zh-CN'))}${g.engagementRate == null ? '' : ` · 互动 ${esc(g.engagementRate)}%`}</span>`).join('')}</div>` : '';
+    const groupHtml = groups.length > 1 ? `<div style="border-top:1px solid rgba(0,0,0,.07);margin-top:12px;padding-top:10px;display:flex;flex-wrap:wrap;gap:12px;font-size:12px;color:var(--t2)">${groups.map(g => `<span>${groupPill(g.group)} 浏览 ${g.impressions == null ? '未获取' : esc(Number(g.impressions).toLocaleString('zh-CN'))}${g.engagementRate == null ? '' : ` · 互动 ${esc(g.engagementRate)}%`}${g.deepShare == null ? '' : ` · 深互动 ${esc(g.deepShare)}%`}</span>`).join('')}</div>` : '';
     el.innerHTML = bars + groupHtml;
   }
   function drawMatrix(O, opts = {}) {
@@ -205,7 +285,7 @@
     drawCompare(view);
     const el = document.querySelector('#c-matrix');
     if (!el) return;
-    const colors = ['#0071e3', '#1f9d4c', '#0a66d1', '#c76a00', '#d70015', '#00a1d6', '#ff2442'];
+    const colors = ['#4f46e5', '#16a34a', '#0071e3', '#d97706', '#d70015', '#0f766e', '#db2777'];
     const series = (view.rows || []).map(row => ({
       name: accountTitle(row),
       pts: (row.series || []).map(point => [Date.parse(point.at), point.followers]).filter(point => Number.isFinite(point[0]) && point[1] != null),
@@ -240,7 +320,7 @@
     const mid = Math.floor(sorted.length / 2);
     return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
   }
-  function drawPostCharts(posts) {
+  function drawPostCharts(posts, baselines = {}) {
     const barEl = document.querySelector('#c-post-bars');
     const quadEl = document.querySelector('#c-post-quad');
     if (barEl) {
@@ -249,8 +329,9 @@
       if (!recent.length || width < 60) {
         barEl.innerHTML = '';
       } else {
-        const peak = niceScale(Math.max(...recent.map(p => p.impressions || 0), 1));
-        const left = 48, right = 14, top = 16, bottom = 26;
+        const baselineVals = recent.map(p => baselines[p.postId]).filter(v => typeof v === 'number');
+        const peak = niceScale(Math.max(...recent.map(p => p.impressions || 0), ...baselineVals, 1));
+        const left = 48, right = 14, top = 20, bottom = 26;
         const plotW = width - left - right, plotH = height - top - bottom;
         const stepX = plotW / recent.length;
         const barW = Math.max(6, Math.min(26, stepX * 0.65));
@@ -261,21 +342,28 @@
           svg += `<line x1="${left}" x2="${width - right}" y1="${Y(tick).toFixed(1)}" y2="${Y(tick).toFixed(1)}" stroke="rgba(0,0,0,.07)"/>`;
           svg += `<text x="${left - 6}" y="${(Y(tick) + 4).toFixed(1)}" text-anchor="end" style="font-size:11px;fill:var(--t3)">${esc(shortNum(tick))}</text>`;
         }
+        const linePts = [];
         recent.forEach((post, index) => {
           const cx = left + stepX * index + stepX / 2;
           const val = post.impressions || 0;
           const h = Math.max(val > 0 ? 2 : 0, top + plotH - Y(val));
-          const fill = post.viral?.absolute ? '#d70015' : '#0071e3';
-          const tip = `${dayShort(post.createdAt)} · 浏览 ${val.toLocaleString('zh-CN')} · 互动率 ${post.engagementRate == null ? '未获取' : `${post.engagementRate}%`} · ${(post.text || '').slice(0, 30)}`;
+          const base = baselines[post.postId];
+          if (typeof base === 'number' && Number.isFinite(base)) linePts.push(`${cx.toFixed(1)},${Y(base).toFixed(1)}`);
+          const fill = post.viral?.absolute ? '#d70015' : (typeof base === 'number' && base >= 500 && val < base * 0.2 ? '#d97706' : '#4f46e5');
+          const tip = `${dayShort(post.createdAt)} · 浏览 ${val.toLocaleString('zh-CN')}${typeof base === 'number' ? ` · 滚动中位 ${base.toLocaleString('zh-CN')}` : ''} · 互动率 ${post.engagementRate == null ? '未获取' : `${post.engagementRate}%`} · ${(post.text || '').slice(0, 30)}`;
           svg += `<g><title>${esc(tip)}</title>`;
           if (post.url) svg += `<a href="${esc(post.url)}" target="_blank" rel="noopener noreferrer">`;
-          if (h > 0) svg += `<rect x="${(cx - barW / 2).toFixed(1)}" y="${(top + plotH - h).toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="3" fill="${fill}" opacity=".85"/>`;
+          if (h > 0) svg += `<rect x="${(cx - barW / 2).toFixed(1)}" y="${(top + plotH - h).toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="3" fill="${fill}" opacity=".82"/>`;
           if (post.url) svg += '</a>';
           if (index % labelEvery === 0 || index === recent.length - 1) {
             svg += `<text x="${cx.toFixed(1)}" y="${height - 8}" text-anchor="middle" style="font-size:11px;fill:var(--t3)">${esc(dayShort(post.createdAt))}</text>`;
           }
           svg += '</g>';
         });
+        if (linePts.length >= 2) {
+          svg += `<polyline points="${linePts.join(' ')}" fill="none" stroke="#ea580c" stroke-width="2" stroke-dasharray="5 3" stroke-linejoin="round"/>`;
+          svg += `<text x="${width - right - 2}" y="12" text-anchor="end" style="font-size:10.5px;fill:#ea580c">--- 滚动中位基线</text>`;
+        }
         barEl.innerHTML = svg + '</svg>';
       }
     }
@@ -301,13 +389,13 @@
       svg += `<text x="${left - 6}" y="${top + 4}" text-anchor="end" style="font-size:11px;fill:var(--t3)">${esc(maxY)}%</text>`;
       svg += `<text x="${left - 6}" y="${top + plotH}" text-anchor="end" style="font-size:11px;fill:var(--t3)">0%</text>`;
       svg += `<text x="${left + plotW}" y="${height - 8}" text-anchor="end" style="font-size:11px;fill:var(--t3)">浏览 ${esc(shortNum(maxX))}</text>`;
-      svg += `<text x="${left + plotW - 4}" y="${top + 14}" text-anchor="end" style="font-size:10px;fill:#1f9d4c">高浏览·高互动</text>`;
+      svg += `<text x="${left + plotW - 4}" y="${top + 14}" text-anchor="end" style="font-size:10px;fill:#16a34a">高浏览·高互动</text>`;
       svg += `<text x="${left + 4}" y="${top + 14}" text-anchor="start" style="font-size:10px;fill:#0071e3">低浏览·高互动</text>`;
       for (const p of pts) {
         const hiX = p.impressions >= medX;
         const hiY = p.engagementRate >= medY;
-        const color = hiX && hiY ? '#1f9d4c' : (!hiX && hiY ? '#0071e3' : (hiX && !hiY ? '#c76a00' : '#8e8e93'));
-        const tip = `${dayShort(p.createdAt)} · 浏览 ${p.impressions.toLocaleString('zh-CN')} · 互动率 ${p.engagementRate}% · ${(p.text || '').slice(0, 36)}`;
+        const color = hiX && hiY ? '#16a34a' : (!hiX && hiY ? '#0071e3' : (hiX && !hiY ? '#d97706' : '#8e8e93'));
+        const tip = `${dayShort(p.createdAt)} · 浏览 ${p.impressions.toLocaleString('zh-CN')} · 互动率 ${p.engagementRate}% · 深互动 ${p.deepShare == null ? '未获取' : `${p.deepShare}%`} · ${(p.text || '').slice(0, 36)}`;
         svg += `<g><title>${esc(tip)}</title>`;
         if (p.url) svg += `<a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer">`;
         svg += `<circle cx="${X(p.impressions).toFixed(1)}" cy="${Y(p.engagementRate).toFixed(1)}" r="${p.viral?.absolute ? 6 : 4.5}" fill="${color}" stroke="#fff" stroke-width="1.5" opacity=".9"/>`;
@@ -316,5 +404,5 @@
       quadEl.innerHTML = svg + '</svg>';
     }
   }
-  window.Editorial = { matrix, drawMatrix, drawPostCharts };
+  window.Editorial = { matrix, drawMatrix, drawPostCharts, renderTimeSlotMatrix, groupPill, anomalyChips };
 })();
