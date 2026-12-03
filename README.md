@@ -84,6 +84,26 @@ npm run sync
 # node cli.mjs notify --digest --dry-run
 ```
 
+## 接入 MCP（供外部 AI Agent 分析与写回运营建议）
+
+项目内置零依赖 MCP Server（`mcp.mjs`，stdio JSON-RPC 2.0），直接复用统一数据口径，向 Claude Code / Codex / Cursor / T3 Code 暴露 5 个只读分析工具（`get_matrix_overview`、`get_account_detail`、`get_posting_heatmap`、`compare_benchmarks`、`get_anomalies_and_reports`）与 1 个写入工具（`save_briefing`，写回主页顶部「明日运营建议」卡片）。
+
+MCP 客户端配置示例：
+
+```json
+{
+  "mcpServers": {
+    "x-matrix-monitor": {
+      "command": "node",
+      "args": ["/path/to/BT-MultiMedia/mcp.mjs"],
+      "env": {
+        "XM_DATA_DIR": "/Users/<you>/x-matrix-monitor-data"
+      }
+    }
+  }
+}
+```
+
 分步执行：
 
 ```bash

@@ -61,6 +61,13 @@
 2. 新增 `lib/notify.mjs` 与 `cli.mjs notify`：零依赖接入 Telegram Bot API，配置保存在 `<dataDir>/telegram.json`（权限 `0600`，不进 git）或环境变量 `XM_TG_BOT_TOKEN` / `XM_TG_CHAT_ID`。
 3. 推送严格去重（`<dataDir>/notify-state.json`），仅推主力号 **新评论提醒**、**破万/20万爆款起飞**、**新出现的封禁/疑似限流/突击连发告警** 及 **每日精简简报**，`sync` 完成后自动触发。
 
+## 增量需求：阶段 3（零依赖 MCP Server 与首页 AI 运营建议闭环）
+
+1. 新增 `mcp.mjs` 与 `lib/mcp-tools.mjs`（标准 JSON-RPC 2.0 over stdio，零 npm 依赖），复用 `lib/matrix-query.mjs`、`lib/insights.mjs`、`lib/reports.mjs` 与 `lib/notify.mjs`。
+2. 暴露 6 个工具：`get_matrix_overview`、`get_account_detail`、`get_posting_heatmap`、`compare_benchmarks`、`get_anomalies_and_reports`、`save_briefing`。
+3. 外部 Agent 通过 MCP 读取真实矩阵与对标数据后，调用 `save_briefing` 写回 `<dataDir>/briefing.json`，监控主页顶部自动展示「明日运营建议」卡片。
+
+
 
 
 
