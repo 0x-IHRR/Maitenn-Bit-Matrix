@@ -15,7 +15,7 @@ import { computeKpiProgress, writeKpiConfig } from './lib/kpi.mjs';
 import { loadAccountAnalytics, loadAccountCurves, loadMatrixBundle, loadPausedAccounts, loadPosts, rangeSinceIso } from './lib/matrix-query.mjs';
 import { TOOL_DEFS } from './lib/mcp-tools.mjs';
 import { readTelegramConfig, sendTelegramText, writeTelegramConfig } from './lib/notify.mjs';
-import { createOpsController, getAutostartStatus, loadCalendarMonth, loadPostDetail, setAutostart } from './lib/ops.mjs';
+import { buildDiagnosticsReport, createOpsController, getAutostartStatus, loadCalendarMonth, loadPostDetail, setAutostart } from './lib/ops.mjs';
 import { applyReminderAction, dispatchDueRemindersToTelegram, evaluateReminders } from './lib/reminders.mjs';
 import { loadStoredReports, rebuildReports } from './lib/reports.mjs';
 import { backupDatabase } from './lib/backup.mjs';
@@ -441,6 +441,10 @@ export function createHandler({ appRoot, dataDir, key, db, twitterBin = 'twitter
         invalidateCache();
       }
       return send(res, 200, { reports: loadStoredReports(db, now) }, 'application/json; charset=utf-8', {}, req);
+    }
+    if (url.pathname === '/api/diagnostics') {
+      const text = buildDiagnosticsReport({ db, dataDir, opsState: ops.getState(), now: new Date() });
+      return send(res, 200, { generatedAt: new Date().toISOString(), text }, 'application/json; charset=utf-8', {}, req);
     }
     if (url.pathname === '/manifest.webmanifest') return send(res, 200, manifest(), 'application/manifest+json');
     const file = STATIC_FILES[url.pathname];

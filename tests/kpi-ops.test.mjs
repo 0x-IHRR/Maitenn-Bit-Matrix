@@ -165,6 +165,19 @@ test('第 2 期本机接口 /api/kpi /api/telegram /api/ops /api/post 与缓存�
     // 4. 单帖详情 404 检查
     const missPost = await fetch(`${base}/api/post?id=nope`, { headers: { cookie: `xm_key=${started.key}` } });
     assert.equal(missPost.status, 404);
+
+    // 5. 脱敏诊断日志接口：返回完整运行诊断，且绝不泄露密钥、Token、ChatId 或本机用户目录
+    fs.writeFileSync(path.join(dir, 'server.err.log'), 'cookie: auth_token=abc123456; ct0=xyz987654; Bearer secret_jwt_token\n');
+    const diagRes = await fetch(`${base}/api/diagnostics`, { headers: { cookie: `xm_key=${started.key}` } });
+    assert.equal(diagRes.status, 200);
+    const diagBody = await diagRes.json();
+    assert.equal(diagBody.text.includes('脱敏诊断报告'), true);
+    assert.equal(diagBody.text.includes(started.key), false);
+    assert.equal(diagBody.text.includes('SECRET_TOKEN'), false);
+    assert.equal(diagBody.text.includes('987654'), false);
+    assert.equal(diagBody.text.includes('abc123456'), false);
+    assert.equal(diagBody.text.includes('xyz987654'), false);
+    assert.equal(diagBody.text.includes('secret_jwt_token'), false);
   } finally {
     await new Promise(resolve => started.server.close(resolve));
     fs.rmSync(dir, { recursive: true, force: true });

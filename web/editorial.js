@@ -816,14 +816,14 @@
     const done = kpi.exceeded > 0 || kpi.remaining === 0;
     const statusText = done
       ? `<span class="kpi-delta ok">已超额完成 +${esc(Number(kpi.exceeded || 0).toLocaleString('zh-CN'))}（${esc(pctNum.toFixed(1))}%）</span>`
-      : `<span class="kpi-delta left">距离目标还差 ${esc(Number(kpi.remaining || 0).toLocaleString('zh-CN'))} · 剩余日均需 ${esc(Number(kpi.dailyNeeded || 0).toLocaleString('zh-CN'))}</span>`;
+      : `<span class="kpi-delta left">已完成 ${esc(pctNum.toFixed(1))}% · 还差 ${esc(Number(kpi.remaining || 0).toLocaleString('zh-CN'))} · 剩余日均需 ${esc(Number(kpi.dailyNeeded || 0).toLocaleString('zh-CN'))}</span>`;
     return `<div class="panel kpi-card"${compact ? ' style="padding:12px 16px"' : ''}>
       <div class="kpi-head">
         <h3>月度曝光 KPI</h3>
         <div class="kpi-meta"><span>${esc(period)}</span><span>${esc(dayMeta)}</span><a href="#/system" style="color:var(--accent)">调整目标</a></div>
       </div>
       <div class="kpi-nums">
-        <div class="kpi-big">${esc(Number(kpi.actual || 0).toLocaleString('zh-CN'))}<small>/ 目标 ${esc(Number(kpi.target || 0).toLocaleString('zh-CN'))}（${esc(pctNum.toFixed(1))}%）</small></div>
+        <div class="kpi-big">${esc(Number(kpi.actual || 0).toLocaleString('zh-CN'))}<small>/ 目标 ${esc(Number(kpi.target || 0).toLocaleString('zh-CN'))}</small></div>
         ${statusText}
       </div>
       <div class="kpi-bar ${done ? 'done' : ''}"><i style="width:${barW.toFixed(1)}%"></i></div>

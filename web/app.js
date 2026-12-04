@@ -21,6 +21,13 @@ let envAutoChecked = false;
 let bellOpen = false;
 let modalDismissed = false;
 let probePollTimer = null;
+const clientErrors = [];
+function pushClientError(kind, msg) {
+  clientErrors.push(`[${new Date().toISOString()}] ${kind}: ${String(msg || '').slice(0, 260)}`);
+  if (clientErrors.length > 20) clientErrors.shift();
+}
+addEventListener('error', (e) => pushClientError('error', e.message || e.error?.message || '未知脚本错误'));
+addEventListener('unhandledrejection', (e) => pushClientError('rejection', e.reason?.message || e.reason || '未处理的异步异常'));
 let showHandle = (() => {
   try { return localStorage.getItem('xm_show_handle') === '1'; }
   catch { return false; }
@@ -790,6 +797,15 @@ function vSystem() {
     <div class="sys-2col" style="margin-top:14px">
       <div class="panel"><div class="ph"><h3>失效账号</h3><span class="note">${dead.length} 个</span></div>${deadRows}</div>
       <div class="panel"><div class="ph"><h3>冲突副本</h3><span class="note">${conflicts.length ? `${conflicts.length} 份` : '没有'}</span></div>${conflictRows}</div>
+    </div>
+
+    ${sec('故障排查与诊断日志', '自动脱敏（抹除密钥、Token 与本机用户名），遇到异常可一键复制或下载发给开发者复现')}
+    <div class="panel" style="flex-direction:row;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px">
+      <div class="fine" style="margin:0;flex:1;min-width:260px">包含运行环境、数据库规模、最近采集状态、后端报错与本次会话前端异常（当前前端异常 ${clientErrors.length} 条）。绝不含任何密钥与隐私口令。</div>
+      <div class="btns" style="margin:0;flex-shrink:0">
+        <button class="btn pri" type="button" id="diag-copy">复制脱敏诊断日志</button>
+        <button class="btn" type="button" id="diag-download">下载诊断文件 (.txt)</button>
+      </div>
     </div>`;
 }
 
@@ -1089,6 +1105,52 @@ document.addEventListener('click', async (event) => {
       await load();
     } catch (error) { toast(error.message); }
     finally { if (syncBtn.isConnected) syncBtn.disabled = false; }
+    return;
+  }
+  if (event.target.id === 'diag-copy' || event.target.id === 'diag-download') {
+    const isDownload = event.target.id === 'diag-download';
+    event.target.disabled = true;
+    try {
+      const res = await api('/api/diagnostics');
+      const redactClient = (s) => String(s || '')
+        .replace(/([?&]key=)[^&\s"']+/gi, '$1[REDACTED]')
+        .replace(/(xm_key=|auth_token=|ct0=)[^;\s"'&]+/gi, '$1[REDACTED]');
+      const clientBlock = [
+        '',
+        '--- 前端运行时信息 ---',
+        `页面路由: ${redactClient(location.hash || '#/screen')}`,
+        `视口: ${window.innerWidth}x${window.innerHeight} · UA: ${navigator.userAgent}`,
+        `前端捕获异常 (${clientErrors.length} 条):`,
+        clientErrors.length ? redactClient(clientErrors.join('\n')) : '(无前端异常)',
+      ].join('\n');
+      const fullText = `${res.text || ''}\n${clientBlock}\n`;
+      if (isDownload) {
+        const blob = new Blob([fullText], { type: 'text/plain;charset=utf-8' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = `x-matrix-diagnostics-${shanghaiYmd(new Date())}.txt`;
+        document.body.append(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+        toast('已下载脱敏诊断日志');
+      } else {
+        if (navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(fullText);
+        } else {
+          const ta = document.createElement('textarea');
+          ta.value = fullText;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.append(ta);
+          ta.select();
+          document.execCommand('copy');
+          ta.remove();
+        }
+        toast('已复制脱敏诊断日志到剪贴板');
+      }
+    } catch (error) { toast(error.message || '导出失败，可尝试下载诊断文件'); }
+    finally { if (event.target.isConnected) event.target.disabled = false; }
     return;
   }
   if (event.target.id === 'copy-agent-prompt') {
