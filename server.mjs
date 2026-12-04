@@ -15,7 +15,8 @@ import { backupDatabase } from './lib/backup.mjs';
 import { LIMITS } from './lib/plan.mjs';
 import { shanghaiDate } from './lib/dates.mjs';
 import { healthIssues } from './lib/review.mjs';
-import { applyWatchAction, readNotices, seedIfNew, syncWatchlist } from './lib/watchlist.mjs';
+import { applyWatchAction, markChecking, readNotices, seedIfNew, syncWatchlist } from './lib/watchlist.mjs';
+import { probeAccount } from './lib/fetch.mjs';
 
 const SECURITY = {
   'x-robots-tag': 'noindex, nofollow',
@@ -175,7 +176,24 @@ function readJson(req) {
   });
 }
 
-export function createHandler({ appRoot, dataDir, key, db }) {
+export function createHandler({ appRoot, dataDir, key, db, twitterBin = 'twitter', probeRunner }) {
+  const probing = new Set();
+  const triggerProbe = (handle) => {
+    const keyLower = String(handle || '').toLowerCase();
+    if (!keyLower || probing.has(keyLower)) return;
+    probing.add(keyLower);
+    const opts = { db, handle, twitterBin };
+    if (probeRunner) opts.runner = probeRunner;
+    Promise.resolve()
+      .then(() => probeAccount(opts))
+      .catch((error) => {
+        try {
+          db.prepare(`UPDATE watchlist SET status='error', status_detail=?, updated_at=?, updated_by='probe' WHERE handle=? COLLATE NOCASE`)
+            .run(`检测异常：${String(error?.message || error).slice(0, 120)}`, new Date().toISOString(), handle);
+        } catch { /* 数据库已关闭时忽略 */ }
+      })
+      .finally(() => probing.delete(keyLower));
+  };
   return async function handle(req, res) {
     const port = req.socket.localPort;
     const tunnel = readTunnel(dataDir);
@@ -199,7 +217,15 @@ export function createHandler({ appRoot, dataDir, key, db }) {
     if (req.method === 'POST' && url.pathname === '/api/watchlist') {
       const body = await readJson(req);
       if (!body) return send(res, 400, { error: '请求格式不对' });
-      try { return send(res, 200, applyWatchAction(db, dataDir, body)); }
+      try {
+        const result = applyWatchAction(db, dataDir, body);
+        if ((body.action === 'add' && body.probe === true) || body.action === 'probe') {
+          if (body.action === 'add') markChecking(db, result.handle);
+          triggerProbe(result.handle);
+          return send(res, 200, { ...result, status: 'checking' });
+        }
+        return send(res, 200, result);
+      }
       catch (error) { return send(res, 400, { error: error.message }); }
     }
     if (req.method !== 'GET') {
@@ -244,7 +270,7 @@ export async function startServer(options = {}) {
     keepBackup();
   }, 60000);
   timer.unref?.();
-  const handler = createHandler({ appRoot: cfg.appRoot, dataDir: cfg.dataDir, key, db });
+  const handler = createHandler({ appRoot: cfg.appRoot, dataDir: cfg.dataDir, key, db, twitterBin: cfg.twitterBin, probeRunner: options.probeRunner });
   const server = http.createServer((req, res) => {
     Promise.resolve(handler(req, res)).catch((error) => {
       try { send(res, 500, { error: '服务内部出错' }); } catch { /* 连接已经结束 */ }

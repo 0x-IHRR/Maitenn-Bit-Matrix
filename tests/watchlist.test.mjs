@@ -149,6 +149,55 @@ test('计划里写着矩阵每天两次、对标每天一次', () => {
   } finally { db.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('添加账号支持后台异步探活，成功回填昵称粉丝，失败写明原因', async () => {
+  const dir = tempDir();
+  const fakeRunner = async (_bin, args) => {
+    const handle = args[1];
+    if (handle === 'goodacc') {
+      return {
+        code: 0,
+        stdout: JSON.stringify({
+          ok: true,
+          data: { id: '42', name: '探活测试号', screenName: 'goodacc', followers: 321, protected: false },
+        }),
+        stderr: '',
+      };
+    }
+    return {
+      code: 1,
+      stdout: JSON.stringify({ ok: false, error: { code: 'NOT_FOUND', message: 'User not found' } }),
+      stderr: '',
+    };
+  };
+  const started = await startServer({ dataDir: dir, port: 0, probeRunner: fakeRunner });
+  try {
+    const headers = { cookie: `xm_key=${started.key}`, origin: `http://127.0.0.1:${started.port}`, 'content-type': 'application/json' };
+    const r1 = await fetch(`http://127.0.0.1:${started.port}/api/watchlist`, {
+      method: 'POST', headers, body: JSON.stringify({ action: 'add', handle: 'goodacc', list: 'matrix', group: '短剧', probe: true }),
+    });
+    assert.equal(r1.status, 200);
+    assert.equal((await r1.json()).status, 'checking');
+
+    const r2 = await fetch(`http://127.0.0.1:${started.port}/api/watchlist`, {
+      method: 'POST', headers, body: JSON.stringify({ action: 'add', handle: 'missingacc', list: 'benchmark', probe: true }),
+    });
+    assert.equal(r2.status, 200);
+
+    await new Promise(resolve => setTimeout(resolve, 120));
+    const statusRes = await fetch(`http://127.0.0.1:${started.port}/api/status`, { headers: { cookie: `xm_key=${started.key}` } });
+    const body = await statusRes.json();
+    const good = body.watchlist.find(w => w.handle === 'goodacc');
+    const miss = body.watchlist.find(w => w.handle === 'missingacc');
+    assert.equal(good.status, 'ok');
+    assert.equal(good.display_name, '探活测试号');
+    assert.equal(miss.status, 'not_found');
+    assert.equal(miss.detail.includes('查无此账号'), true);
+  } finally {
+    await new Promise(resolve => started.server.close(resolve));
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('接口可以添加名单', async () => {
   const dir = tempDir();
   const started = await startServer({ dataDir: dir, port: 0 });

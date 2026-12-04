@@ -36,6 +36,34 @@ function healthNotices(h) {
     return rows.length ? `<details ${level === 'bad' ? 'open' : ''}><summary><b>${label}</b><span>${rows.length} 项</span></summary>${rows.map(issue => `<div class="prow" role="${level === 'bad' ? 'alert' : 'status'}"><span class="st-chip ${chipState}"><i>${level === 'bad' ? '!' : 'i'}</i>${level === 'bad' ? '待处理' : '提示'}</span><span>${esc(issue.text)}</span></div>`).join('')}</details>` : '';
   }).join('')}</div>`;
 }
+function statusLights(O) {
+  const runs = O.runs || [];
+  const lastRun = runs[0] || null;
+  const runState = !lastRun ? ['warn', '采集通道 待运行', '尚未执行过采集任务']
+    : lastRun.status === 'ok' ? ['ok', '采集通道 正常', `最近完成：${when(lastRun.finished_at || lastRun.started_at)} · 入库 ${lastRun.posts_kept ?? 0} 帖`]
+      : lastRun.status === 'partial' ? ['warn', '采集通道 部分完成', `最近运行：${when(lastRun.finished_at || lastRun.started_at)}${lastRun.note ? ` · ${lastRun.note}` : ''}`]
+        : ['bad', '采集通道 异常', `最近失败：${when(lastRun.finished_at || lastRun.started_at)}${lastRun.note ? ` · ${lastRun.note}` : ''}`];
+
+  const myRows = (O.matrixViews?.['7d']?.rows || O.matrix || []).filter(r => r.list !== 'benchmark');
+  const total = myRows.length;
+  let badCnt = 0;
+  let warnCnt = 0;
+  for (const r of myRows) {
+    if (['dead', 'suspended', 'not_found'].includes(r.status) || (r.anomalies || []).some(a => a.level === 'bad')) badCnt += 1;
+    else if ((r.anomalies || []).length > 0 || ['protected', 'posts_error', 'error'].includes(r.status)) warnCnt += 1;
+  }
+  const okCnt = Math.max(0, total - badCnt - warnCnt);
+  const accCls = badCnt > 0 ? 'bad' : (warnCnt > 0 ? 'warn' : 'ok');
+  const accText = total ? `账号健康 ${okCnt}/${total}` : '账号健康 –';
+  const accTip = total
+    ? `自有矩阵共 ${total} 个号\n正常：${okCnt} 个${warnCnt ? `\n预警：${warnCnt} 个` : ''}${badCnt ? `\n异常/不可见：${badCnt} 个` : ''}`
+    : '还没有观察中的自有矩阵号';
+
+  return `<span class="light ok" data-tip="本机常驻监控服务在线">守护服务 运行中</span>`
+    + `<a class="light ${runState[0]}" href="#/system" data-tip="${esc(runState[2])}">${esc(runState[1])}</a>`
+    + `<a class="light ${accCls}" href="#/matrix" data-tip="${esc(accTip)}">${esc(accText)}</a>`
+    + healthLight(O.health || {});
+}
 function topbar(O, on) {
   const now = new Date();
   const weekName = { Sun: '日', Mon: '一', Tue: '二', Wed: '三', Thu: '四', Fri: '五', Sat: '六' };
@@ -44,7 +72,7 @@ function topbar(O, on) {
   const pick = (type) => parts.find(item => item.type === type).value;
   const nav = [['#/matrix', '矩阵', 'matrix'], ['#/traffic', '流量', 'traffic'], ['#/watchlist', '名单', 'watchlist'], ['#/system', '系统', 'system']];
   return `<div class="top"><a class="logo" href="#/matrix">X 矩阵数据监控</a><div class="nav">${nav.map(([href, text, key]) => `<a class="${key === on ? 'on' : ''}" href="${href}">${text}</a>`).join('')}</div>
-    <div class="lights">${healthLight(O.health || {})}</div>
+    <div class="lights">${statusLights(O)}</div>
     <div class="clock"><small>${Number(pick('month'))}/${Number(pick('day'))} 周${week}</small>${pick('hour')}:${pick('minute')}</div>
     </div>`;
 }
@@ -84,5 +112,18 @@ function drawLines(el, series) {
 }
 (() => {
   const tip = document.createElement('div'); tip.id = 'tip'; document.addEventListener('DOMContentLoaded', () => document.body.append(tip));
-  document.addEventListener('mousemove', (e) => { const t = e.target.closest && e.target.closest('[data-tip]'); if (!t) { tip.style.display = 'none'; return; } tip.textContent = t.dataset.tip; tip.style.display = 'block'; tip.style.left = Math.min(innerWidth - tip.offsetWidth - 8, e.clientX + 14) + 'px'; tip.style.top = Math.max(8, e.clientY - 34) + 'px'; });
+  const hideTip = () => { tip.style.display = 'none'; };
+  document.addEventListener('mousemove', (e) => {
+    const t = e.target.closest && e.target.closest('[data-tip]');
+    if (!t || !t.dataset.tip) { hideTip(); return; }
+    tip.textContent = t.dataset.tip;
+    tip.style.display = 'block';
+    const w = tip.offsetWidth, h = tip.offsetHeight;
+    const left = Math.max(8, Math.min(innerWidth - w - 10, e.clientX + 14));
+    const top = e.clientY - h - 14 >= 8 ? e.clientY - h - 14 : Math.min(innerHeight - h - 10, e.clientY + 16);
+    tip.style.left = `${Math.round(left)}px`;
+    tip.style.top = `${Math.round(top)}px`;
+  });
+  addEventListener('scroll', hideTip, true);
+  addEventListener('hashchange', hideTip);
 })();

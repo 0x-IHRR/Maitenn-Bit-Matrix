@@ -61,8 +61,14 @@ test('loadMatrixBundle 支持当天/近7天/近30天统计范围、汇总与趋�
     addPost.run('p-20d', 'a1', '2026-11-13T02:00:00.000Z', '二十天前', 'https://x.com/a1/status/3', now.toISOString(), now.toISOString());
     addSnap.run('p-20d', now.toISOString(), 5000, 250);
 
+    // 再加一个对标大号：不得污染自有矩阵 summary 与自有趋势，应独立统计到 benchmarkSummary
+    db.prepare(`INSERT INTO watchlist (handle, list, "group", display_name, enabled, status, updated_at, updated_by) VALUES ('bench1', 'benchmark', '对标参考', '对标大号', 1, 'ok', ?, 'test')`).run(now.toISOString());
+    db.prepare(`INSERT INTO account_snapshots (handle, run_id, source, fetched_at, followers, status) VALUES ('bench1', 'r1', 'A', ?, 99999, 'ok')`).run(now.toISOString());
+    addPost.run('p-bench', 'bench1', '2026-12-03T02:30:00.000Z', '对标爆款', 'https://x.com/bench1/status/9', now.toISOString(), now.toISOString());
+    addSnap.run('p-bench', now.toISOString(), 500000, 10000);
+
     const posts = loadPosts(db, now);
-    assert.equal(posts.length, 3);
+    assert.equal(posts.length, 4);
     assert.equal(posts.find(p => p.postId === 'p-today').displayName, '越界短剧');
     assert.equal(posts.find(p => p.postId === 'p-today').engagementRate, 5);
 
@@ -71,6 +77,7 @@ test('loadMatrixBundle 支持当天/近7天/近30天统计范围、汇总与趋�
     assert.equal(bundle['7d'].trend.length, 7);
     assert.equal(bundle['30d'].trend.length, 30);
 
+    // 自有 summary 严格不含对标大号
     assert.equal(bundle['1d'].summary.posts, 1);
     assert.equal(bundle['1d'].summary.impressions, 1000);
     assert.equal(bundle['7d'].summary.posts, 2);
@@ -80,6 +87,19 @@ test('loadMatrixBundle 支持当天/近7天/近30天统计范围、汇总与趋�
     assert.equal(bundle['30d'].summary.followers, 1050);
     assert.equal(bundle['30d'].summary.engagementRate, 5);
     assert.equal(bundle['30d'].summary.groups.length, 2);
+
+    // 对标独立汇总正确
+    assert.equal(bundle['7d'].benchmarkSummary.accounts, 1);
+    assert.equal(bundle['7d'].benchmarkSummary.followers, 99999);
+    assert.equal(bundle['7d'].benchmarkSummary.impressions, 500000);
+
+    // 趋势桶带每日分账号发帖与曝光明细（仅自有号）
+    const todayBucket = bundle['7d'].trend.find(b => b.key === '2026-12-03');
+    assert.equal(todayBucket.impressions, 1000);
+    assert.equal(todayBucket.accounts.length, 1);
+    assert.equal(todayBucket.accounts[0].displayName, '越界短剧');
+    assert.equal(todayBucket.accounts[0].posts, 1);
+    assert.equal(todayBucket.accounts[0].impressions, 1000);
   } finally {
     db.close();
     fs.rmSync(dir, { recursive: true, force: true });

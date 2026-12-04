@@ -6,13 +6,12 @@ let matrixRange = '7d';
 let slotScope = 'all';
 let slotLang = 'all';
 let slotMode = '24h';
+let slotRange = '30d';
+let benchOpen = false;
+let probePollTimer = null;
 let showHandle = (() => {
   try { return localStorage.getItem('xm_show_handle') === '1'; }
   catch { return false; }
-})();
-let showRibbon = (() => {
-  try { return localStorage.getItem('xm_hide_ribbon') !== '1'; }
-  catch { return true; }
 })();
 const tile = (lab, val, sub = '', cls = '') => `<div class="panel tile ${cls}"><div class="lab">${lab}</div><div class="val">${val}</div>${sub ? `<div class="dl">${sub}</div>` : ''}</div>`;
 const sec = (title, note = '') => `<div class="sec"><h2>${title}</h2><span class="note">${note}</span></div>`;
@@ -29,8 +28,12 @@ function accountCell(handle, displayName = '') {
 }
 
 function vMatrix() {
-  after = () => Editorial.drawMatrix(S, { range: matrixRange, showHandle, slotScope, slotLang, slotMode });
-  return Editorial.matrix(S, { range: matrixRange, showHandle, slotScope, slotLang, slotMode, showRibbon });
+  after = () => {
+    Editorial.drawMatrix(S, { range: matrixRange, showHandle, slotScope, slotLang, slotMode, slotRange, benchOpen });
+    const fold = $('#bench-fold');
+    if (fold) fold.addEventListener('toggle', () => { benchOpen = fold.open; });
+  };
+  return Editorial.matrix(S, { range: matrixRange, showHandle, slotScope, slotLang, slotMode, slotRange, benchOpen });
 }
 function kindLabel(kind) {
   return { original: '原创', quote: '引用', self_reply: '串推' }[kind] || kind || '未获取';
@@ -157,25 +160,37 @@ function vTraffic() {
     </div>`;
 }
 function watchChip(row) {
+  if (row.status === 'checking') {
+    return `<span class="st-chip scheduled"><span class="spin-dot"></span>检测中…</span>`;
+  }
   const table = {
-    ok: ['published', '✓', '正常'],
-    pending: ['idle', '?', '待核验'],
-    renamed: ['scheduled', '↻', '已改名'],
-    not_found: ['failed', '✕', '查无此号'],
-    suspended: ['failed', '✕', '已封禁'],
-    dead: ['failed', '!', '已失效'],
-    protected: ['awaiting_user', '!', '仅粉丝'],
-    invalid_handle: ['failed', '!', '格式不对'],
-    posts_error: ['awaiting_user', '!', '帖子未更新'],
-    removed: ['off', '–', '已移出'],
+    ok: ['published', '✓', '正常', 'ok'],
+    pending: ['idle', '?', '待核验', 'idle'],
+    renamed: ['scheduled', '↻', '已改名', 'idle'],
+    not_found: ['failed', '✕', '查无此号', 'bad'],
+    suspended: ['failed', '✕', '已封禁', 'bad'],
+    dead: ['failed', '!', '已失效', 'bad'],
+    error: ['failed', '!', '检测异常', 'bad'],
+    protected: ['awaiting_user', '!', '仅粉丝', 'warn'],
+    invalid_handle: ['failed', '!', '格式不对', 'bad'],
+    posts_error: ['awaiting_user', '!', '帖子未更新', 'warn'],
+    removed: ['off', '–', '已移出', 'idle'],
   };
-  const [cls, mark, label] = table[row.status] || ['idle', '?', row.status || '待核验'];
+  const [cls, mark, label, tipLevel] = table[row.status] || ['idle', '?', row.status || '待核验', 'idle'];
+  const needTip = !['ok', 'removed'].includes(row.status);
+  if (needTip) {
+    const lines = [row.detail || (row.status === 'pending' ? '尚未完成首次检测，可点击右侧「检测」立即核验' : `当前状态：${label}`)];
+    return `<span class="st-chip ${cls} anom-chip" tabindex="0" data-tip-title="${esc(label)}" data-tip-level="${tipLevel}" data-tip-lines="${esc(JSON.stringify(lines))}"><i>${mark}</i>${label}</span>`;
+  }
   return `<span class="st-chip ${cls}"><i>${mark}</i>${label}</span>`;
 }
 function vWatchlist() {
   const rows = S.watchlist || [];
   const active = rows.filter(row => row.enabled && row.status !== 'removed').length;
-  const body = rows.map(row => `<tr>
+  const body = rows.map(row => {
+    const canRetry = row.status !== 'removed' && row.status !== 'checking' && row.status !== 'ok';
+    const actions = row.status === 'removed' ? '' : `<div class="btns" style="justify-content:flex-end;gap:6px">${canRetry ? `<button class="btn" type="button" data-probe="${esc(row.handle)}">${row.status === 'pending' ? '检测' : '重试'}</button>` : ''}<button class="btn" type="button" data-remove="${esc(row.handle)}">移出</button></div>`;
+    return `<tr>
       <td><b>${esc(row.display_name || `@${row.handle}`)}</b><div class="fine">@${esc(row.handle)}</div></td>
       <td>${row.list === 'benchmark' ? '<span class="grp-pill grp-bench">对标</span>' : '<span class="grp-pill grp-drama">矩阵</span>'}</td>
       <td>${Editorial.groupPill(row.group, row.list)}</td>
@@ -183,19 +198,20 @@ function vWatchlist() {
       <td><label class="swrow"><input class="switch" type="checkbox" data-enable="${esc(row.handle)}" ${row.enabled ? 'checked' : ''} ${row.status === 'removed' ? 'disabled' : ''}><span>${row.enabled ? '启用' : '停用'}</span></label></td>
       <td>${esc(row.note) || '–'}</td>
       <td>${watchChip(row)}</td>
-      <td>${row.status === 'removed' ? '' : `<button class="btn" type="button" data-remove="${esc(row.handle)}">移出</button>`}</td>
-    </tr>`).join('') || '<tr><td colspan="8"><div class="site-off empty" style="height:24vh">还没有观察账号。</div></td></tr>';
+      <td>${actions}</td>
+    </tr>`;
+  }).join('') || '<tr><td colspan="8"><div class="site-off empty" style="height:24vh">还没有观察账号。</div></td></tr>';
   return `<div class="h1">名单</div>
     ${sec('观察名单', `${active} 个在用`)}
     <div class="panel"><div class="tw"><table><thead><tr><th>账号</th><th>名单</th><th>分组</th><th>名称</th><th>启用</th><th>备注</th><th>状态</th><th></th></tr></thead><tbody>${body}</tbody></table></div></div>
-    ${sec('添加')}
+    ${sec('添加', '添加后自动后台检测状态')}
     <div class="panel">
       <div class="grid2">
-        <div><label class="lab" for="wl-handle">账号</label><input class="inp" id="wl-handle"></div>
-        <div><label class="lab" for="wl-list">名单</label><input class="inp" id="wl-list" value="matrix"></div>
-        <div><label class="lab" for="wl-group">分组</label><input class="inp" id="wl-group"></div>
-        <div><label class="lab" for="wl-name">名称</label><input class="inp" id="wl-name"></div>
-        <div><label class="lab" for="wl-note">备注</label><input class="inp" id="wl-note"></div>
+        <div><label class="lab" for="wl-handle">账号</label><input class="inp" id="wl-handle" placeholder="输入 X 用户名"></div>
+        <div><label class="lab" for="wl-list">名单</label><select class="inp" id="wl-list"><option value="matrix">自有矩阵</option><option value="benchmark">参考对标</option></select></div>
+        <div><label class="lab" for="wl-group">分组</label><input class="inp" id="wl-group" placeholder="如：短剧 / 真人 / 对标参考"></div>
+        <div><label class="lab" for="wl-name">名称</label><input class="inp" id="wl-name" placeholder="中文备注名（留空将自动回填）"></div>
+        <div><label class="lab" for="wl-note">备注</label><input class="inp" id="wl-note" placeholder="人设或用途说明"></div>
       </div>
       <div class="btns"><button class="btn pri" type="button" id="wl-add">添加</button></div>
     </div>`;
@@ -248,24 +264,39 @@ function render() {
   $('#app').innerHTML = topbar(S, key === 'posts' ? 'matrix' : (views[key] ? key : 'matrix')) + view();
   after();
 }
+function syncProbePoll() {
+  const hasChecking = (S?.watchlist || []).some(item => item.status === 'checking');
+  if (hasChecking && !probePollTimer) {
+    probePollTimer = setInterval(() => {
+      if (document.hidden) return;
+      const ae = document.activeElement;
+      if (ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName) && ae.id?.startsWith('wl-')) return;
+      load();
+    }, 2000);
+  } else if (!hasChecking && probePollTimer) {
+    clearInterval(probePollTimer);
+    probePollTimer = null;
+  }
+}
 async function load() {
   try {
     S = await api('/api/status');
     render();
+    syncProbePoll();
   } catch (error) {
     if (!S) $('#app').innerHTML = `<div class="empty" style="height:60vh">连不上本服务（${esc(error.message)}）</div>`;
   }
 }
 document.addEventListener('click', async (event) => {
-  if (event.target.id === 'hide-algo-ribbon') {
-    showRibbon = false;
-    try { localStorage.setItem('xm_hide_ribbon', '1'); } catch { /* 忽略 */ }
-    render();
-    return;
-  }
   const rangeTab = event.target.closest('[data-matrix-range]');
   if (rangeTab) {
     matrixRange = rangeTab.dataset.matrixRange;
+    render();
+    return;
+  }
+  const slotRangeTab = event.target.closest('[data-slot-range]');
+  if (slotRangeTab) {
+    slotRange = slotRangeTab.dataset.slotRange;
     render();
     return;
   }
@@ -311,11 +342,22 @@ document.addEventListener('click', async (event) => {
   if (event.target.id === 'wl-add') {
     event.target.disabled = true;
     try {
-      await postWatch({ action: 'add', handle: $('#wl-handle').value, list: $('#wl-list').value, group: $('#wl-group').value, display_name: $('#wl-name').value, note: $('#wl-note').value });
-      toast('已添加');
+      await postWatch({ action: 'add', handle: $('#wl-handle').value, list: $('#wl-list').value, group: $('#wl-group').value, display_name: $('#wl-name').value, note: $('#wl-note').value, probe: true });
+      toast('已添加，正在后台检测状态');
       await load();
     } catch (error) { toast(error.message); }
     finally { if (event.target.isConnected) event.target.disabled = false; }
+    return;
+  }
+  const probeBtn = event.target.closest('[data-probe]');
+  if (probeBtn) {
+    probeBtn.disabled = true;
+    try {
+      await postWatch({ action: 'probe', handle: probeBtn.dataset.probe });
+      toast('正在重新检测');
+      await load();
+    } catch (error) { toast(error.message); }
+    finally { if (probeBtn.isConnected) probeBtn.disabled = false; }
     return;
   }
   const remove = event.target.closest('[data-remove]');
@@ -356,9 +398,10 @@ function showAnomPop(chipEl) {
     document.body.append(anomPopEl);
   }
   const title = chipEl.dataset.tipTitle || '';
+  const badge = chipEl.dataset.tipBadge || '打标依据';
   const level = ['bad', 'warn', 'idle'].includes(chipEl.dataset.tipLevel) ? chipEl.dataset.tipLevel : 'warn';
   anomPopEl.className = level;
-  anomPopEl.innerHTML = `<div class="ap-hd"><b>${esc(title)}</b><span>打标依据</span></div><ul>${lines.map(line => `<li>${esc(line)}</li>`).join('')}</ul>`;
+  anomPopEl.innerHTML = `<div class="ap-hd"><b>${esc(title)}</b><span>${esc(badge)}</span></div><ul>${lines.map(line => `<li>${esc(line)}</li>`).join('')}</ul>`;
   anomPopEl.style.left = '-9999px';
   anomPopEl.style.top = '-9999px';
   anomPopEl.classList.add('show');
