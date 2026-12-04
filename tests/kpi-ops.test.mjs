@@ -11,7 +11,7 @@ import { loadMatrixBundle, loadPausedAccounts } from '../lib/matrix-query.mjs';
 import { writeTelegramConfig } from '../lib/notify.mjs';
 import { getAutostartStatus, inspectTwitterEnv, loadPostDetail, setAutostart } from '../lib/ops.mjs';
 import { applyReminderAction, dispatchDueRemindersToTelegram, evaluateReminders } from '../lib/reminders.mjs';
-import { pauseAccount, resumeAccount } from '../lib/watchlist.mjs';
+import { pauseAccount, resumeAccount, setLifecycle } from '../lib/watchlist.mjs';
 import { startServer } from '../server.mjs';
 
 function tempDir() {
@@ -280,6 +280,16 @@ test('账号暂搁/恢复保留历史数据但不计入主盘与 KPI，且 4 维
     assert.equal(afterResume['7d'].summary.accounts, 2);
     assert.equal(afterResume['7d'].summary.impressions, 3000);
 
+    // 养号中保留在主盘但带 gap='养号中'；归档移出主盘并收纳在 pausedAccounts
+    setLifecycle(db, dir, 'm2', 'warming');
+    const warmingRow = loadMatrixBundle(db, now)['7d'].rows.find(r => r.identity === 'm2');
+    assert.equal(warmingRow.gap, '养号中');
+    setLifecycle(db, dir, 'm2', 'archived', '历史项目归档');
+    const archivedList = loadPausedAccounts(db, now);
+    assert.equal(archivedList.length, 1);
+    assert.equal(archivedList[0].status, 'archived');
+    assert.equal(archivedList[0].reason, '历史项目归档');
+
     // 4 维归因线索测试（外链升高 + 0 评论 + 搜索不可见叠加 + 大盘正常）
     const posts = [
       { createdAt: '2026-12-03T10:00:00Z', impressions: 40, replies: 0, text: '快看 https://evil.example/a #a #b #c #d' },
@@ -336,6 +346,33 @@ test('定时工作提醒默认空白、支持到期弹窗/已完成/稍后提醒
     const done = applyReminderAction(dir, { action: 'complete', id: added.item.id }, fri);
     assert.equal(done.reminders.due.length, 0);
     assert.equal(done.reminders.unreadCount, 0);
+
+    // 测试每 7 天（every_n_days）与每月最后一天（month_last_day）以及全部已读（complete_all）
+    applyReminderAction(dir, {
+      action: 'add',
+      title: '每7天考核',
+      scheduleType: 'every_n_days',
+      intervalDays: 7,
+      anchorDate: '2026-12-04',
+      audience: '全员',
+    }, fri);
+    applyReminderAction(dir, {
+      action: 'add',
+      title: '月末月报',
+      scheduleType: 'month_last_day',
+      audience: '全员',
+    }, fri);
+    // 12-04 当天命中每 7 天，不命中月末
+    assert.equal(evaluateReminders(dir, fri).due.some(r => r.title === '每7天考核'), true);
+    assert.equal(evaluateReminders(dir, fri).due.some(r => r.title === '月末月报'), false);
+    // 12-11（第 7 天）再次命中每 7 天
+    assert.equal(evaluateReminders(dir, new Date('2026-12-11T02:00:00Z')).due.some(r => r.title === '每7天考核'), true);
+    // 12-31 命中月末；2027-02-28 命中 2 月最后一天
+    assert.equal(evaluateReminders(dir, new Date('2026-12-31T02:00:00Z')).due.some(r => r.title === '月末月报'), true);
+    assert.equal(evaluateReminders(dir, new Date('2027-02-28T02:00:00Z')).due.some(r => r.title === '月末月报'), true);
+    // 全部已读一键清零
+    const allDone = applyReminderAction(dir, { action: 'complete_all' }, fri);
+    assert.equal(allDone.reminders.unreadCount, 0);
 
     // macOS 开机自启开关在沙箱 LaunchAgents 目录内验证（不碰真实系统配置）
     if (process.platform === 'darwin') {

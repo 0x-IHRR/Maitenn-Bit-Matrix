@@ -58,10 +58,12 @@
       parts.push(`<span class="st-chip ${cls} anom-chip" tabindex="0" data-tip-title="${esc(item.label)}" data-tip-level="${level}" data-tip-lines="${esc(JSON.stringify(lines))}"${clues.length ? ` data-tip-clues="${esc(JSON.stringify(clues))}"` : ''}><i>!</i>${esc(item.label)}</span>`);
     }
     if (gap) {
+      const isWarming = gap === '养号中';
       const gapLines = gap === '本次未取全'
         ? ['单轮拉取已达翻页上限，仍有更早帖子未进入本轮统计']
-        : [gap];
-      parts.push(`<span class="st-chip idle anom-chip" tabindex="0" data-tip-title="${esc(gap)}" data-tip-level="idle" data-tip-lines="${esc(JSON.stringify(gapLines))}">${esc(gap)}</span>`);
+        : (isWarming ? ['账号处于养号阶段，持续只读监控数据，随时可在名单页切回运营中'] : [gap]);
+      const gapCls = isWarming ? 'scheduled' : 'idle';
+      parts.push(`<span class="st-chip ${gapCls} anom-chip" tabindex="0" data-tip-title="${esc(gap)}" data-tip-level="idle" data-tip-lines="${esc(JSON.stringify(gapLines))}">${esc(gap)}</span>`);
     }
     if (!parts.length) return '<span style="color:var(--t3)">–</span>';
     return `<div class="anom-wrap">${parts.join('')}</div>`;
@@ -303,13 +305,14 @@
     const pausedPanel = pausedRows.length ? `<details class="panel bench-fold" id="paused-fold">
       <summary>
         <div class="bench-fold-head">
-          <h3>暂搁账号（${pausedRows.length} 个）</h3>
+          <h3>暂搁 / 已归档账号（${pausedRows.length} 个）</h3>
           <div class="bench-fold-stats"><span>保留历史数据 · 不计入主盘与 KPI</span></div>
         </div>
       </summary>
       <div class="bench-fold-body">
-        <div class="tw"><table><thead><tr><th>账号</th><th>名单</th><th>分组</th><th>暂搁原因</th><th class="n">历史粉丝</th><th class="n">近 30 天发帖</th><th class="n">近 30 天浏览</th><th></th></tr></thead><tbody>${pausedRows.map(acc => `<tr>
+        <div class="tw"><table><thead><tr><th>账号</th><th>状态</th><th>名单</th><th>分组</th><th>原因说明</th><th class="n">历史粉丝</th><th class="n">近 30 天发帖</th><th class="n">近 30 天浏览</th><th></th></tr></thead><tbody>${pausedRows.map(acc => `<tr>
           <td><a href="#/posts/${encodeURIComponent(acc.handle)}"><b>${esc(acc.displayName)}</b></a>${showHandle ? `<div class="fine">@${esc(acc.handle)}</div>` : ''}</td>
+          <td>${acc.status === 'archived' ? '<span class="st-chip off">已归档</span>' : '<span class="st-chip idle">暂搁</span>'}</td>
           <td>${acc.list === 'benchmark' ? '<span class="grp-pill grp-bench">对标</span>' : '<span class="grp-pill grp-drama">矩阵</span>'}</td>
           <td>${groupPill(acc.group, acc.list)}</td>
           <td>${esc(acc.reason)}</td>

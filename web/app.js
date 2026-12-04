@@ -175,7 +175,9 @@ function watchChip(row) {
   }
   const table = {
     ok: ['published', '✓', '正常', 'ok'],
+    warming: ['scheduled', '养', '养号中', 'idle'],
     paused: ['idle', '⏸', '暂搁', 'idle'],
+    archived: ['off', '档', '已归档', 'idle'],
     pending: ['idle', '?', '待核验', 'idle'],
     renamed: ['scheduled', '↻', '已改名', 'idle'],
     not_found: ['failed', '✕', '查无此号', 'bad'],
@@ -190,7 +192,7 @@ function watchChip(row) {
   const [cls, mark, label, tipLevel] = table[row.status] || ['idle', '?', row.status || '待核验', 'idle'];
   const needTip = !['ok', 'removed'].includes(row.status);
   if (needTip) {
-    const lines = [row.detail || (row.status === 'pending' ? '尚未完成首次检测，可点击右侧「检测」立即核验' : (row.status === 'paused' ? '已暂搁，保留历史数据，随时可恢复' : `当前状态：${label}`))];
+    const lines = [row.detail || (row.status === 'pending' ? '尚未完成首次检测，可点击右侧「检测」立即核验' : (row.status === 'warming' ? '养号阶段，持续监控数据' : (row.status === 'archived' ? '已归档，保留历史数据，随时可恢复' : (row.status === 'paused' ? '已暂搁，保留历史数据，随时可恢复' : `当前状态：${label}`))))];
     return `<span class="st-chip ${cls} anom-chip" tabindex="0" data-tip-title="${esc(label)}" data-tip-level="${tipLevel}" data-tip-lines="${esc(JSON.stringify(lines))}"><i>${mark}</i>${label}</span>`;
   }
   return `<span class="st-chip ${cls}"><i>${mark}</i>${label}</span>`;
@@ -198,27 +200,31 @@ function watchChip(row) {
 function vWatchlist() {
   const rows = S.watchlist || [];
   const active = rows.filter(row => row.enabled && row.status !== 'removed').length;
-  const pausedCount = rows.filter(row => row.status === 'paused').length;
+  const pausedCount = rows.filter(row => row.status === 'paused' || row.status === 'archived').length;
   const body = rows.map(row => {
-    const isPaused = row.status === 'paused';
-    const canRetry = row.status !== 'removed' && row.status !== 'checking' && row.status !== 'ok' && !isPaused;
-    const pauseOrResume = row.status === 'removed' ? ''
-      : (isPaused ? `<button class="btn pri" type="button" data-resume="${esc(row.handle)}">恢复</button>`
-        : `<button class="btn" type="button" data-pause="${esc(row.handle)}">暂搁</button>`);
-    const actions = row.status === 'removed' ? '' : `<div class="btns" style="justify-content:flex-end;gap:6px">${canRetry ? `<button class="btn" type="button" data-probe="${esc(row.handle)}">${row.status === 'pending' ? '检测' : '重试'}</button>` : ''}${pauseOrResume}<button class="btn" type="button" data-remove="${esc(row.handle)}">移出</button></div>`;
+    const isOff = row.status === 'paused' || row.status === 'archived';
+    const curLife = row.status === 'warming' ? 'warming' : (row.status === 'paused' ? 'paused' : (row.status === 'archived' ? 'archived' : 'active'));
+    const canRetry = row.status !== 'removed' && row.status !== 'checking' && row.status !== 'ok' && row.status !== 'warming' && !isOff;
+    const lifeSelect = row.status === 'removed' ? '' : `<select class="inp" style="width:auto;padding:5px 10px;font-size:12.5px;border-radius:999px" data-lifecycle="${esc(row.handle)}" aria-label="账号阶段">
+      <option value="active" ${curLife === 'active' ? 'selected' : ''}>运营中</option>
+      <option value="warming" ${curLife === 'warming' ? 'selected' : ''}>养号中</option>
+      <option value="paused" ${curLife === 'paused' ? 'selected' : ''}>暂搁</option>
+      <option value="archived" ${curLife === 'archived' ? 'selected' : ''}>已归档</option>
+    </select>`;
+    const actions = row.status === 'removed' ? '' : `<div class="btns" style="justify-content:flex-end;gap:6px">${canRetry ? `<button class="btn" type="button" data-probe="${esc(row.handle)}">${row.status === 'pending' ? '检测' : '重试'}</button>` : ''}${lifeSelect}<button class="btn" type="button" data-remove="${esc(row.handle)}">移出</button></div>`;
     return `<tr>
       <td><a href="#/posts/${encodeURIComponent(row.handle)}"><b>${esc(row.display_name || `@${row.handle}`)}</b></a><div class="fine">@${esc(row.handle)}</div></td>
       <td>${row.list === 'benchmark' ? '<span class="grp-pill grp-bench">对标</span>' : '<span class="grp-pill grp-drama">矩阵</span>'}</td>
       <td>${Editorial.groupPill(row.group, row.list)}</td>
       <td>${esc(row.display_name) || '–'}</td>
-      <td><label class="swrow"><input class="switch" type="checkbox" data-enable="${esc(row.handle)}" ${row.enabled ? 'checked' : ''} ${row.status === 'removed' ? 'disabled' : ''}><span>${row.enabled ? '启用' : (isPaused ? '已暂搁' : '停用')}</span></label></td>
+      <td><label class="swrow"><input class="switch" type="checkbox" data-enable="${esc(row.handle)}" ${row.enabled ? 'checked' : ''} ${row.status === 'removed' ? 'disabled' : ''}><span>${row.enabled ? (row.status === 'warming' ? '养号中' : '启用') : (row.status === 'archived' ? '已归档' : (row.status === 'paused' ? '已暂搁' : '停用'))}</span></label></td>
       <td>${esc(row.note) || '–'}</td>
       <td>${watchChip(row)}</td>
       <td>${actions}</td>
     </tr>`;
   }).join('') || '<tr><td colspan="8"><div class="site-off empty" style="height:24vh">还没有观察账号。</div></td></tr>';
   return `<div class="h1">名单</div>
-    ${sec('观察名单', `${active} 个运营中${pausedCount ? ` · ${pausedCount} 个暂搁` : ''}`)}
+    ${sec('观察名单', `${active} 个监控中${pausedCount ? ` · ${pausedCount} 个暂搁/归档` : ''}`)}
     <div class="panel"><div class="tw"><table><thead><tr><th>账号</th><th>名单</th><th>分组</th><th>名称</th><th>启用</th><th>备注</th><th>状态</th><th></th></tr></thead><tbody>${body}</tbody></table></div></div>
     ${sec('添加', '添加后自动后台检测状态')}
     <div class="panel">
@@ -485,32 +491,42 @@ function vSystem() {
       </div>
     </div>
 
-    ${sec('定时工作提醒（周报 / 月报 / 周期填表）', '到期当天首次打开网页自动居中弹窗，右上角铃铛随时可查')}
+    ${sec('定时工作提醒（固定周期填报提示）', '到期当天首次进入页面自动居中弹窗，点「已读」即可，右上角铃铛随时可查')}
     <div class="panel">
-      ${remItems.length ? remItems.map(r => {
-        const href = safeUrl(r.url);
-        return `<div class="prow pl-row" style="justify-content:space-between">
+      ${remItems.length ? remItems.map(r => `<div class="prow pl-row" style="justify-content:space-between">
           <div style="display:flex;align-items:center;flex-wrap:wrap;gap:8px;min-width:0">
             <input class="switch" type="checkbox" data-rem-toggle="${esc(r.id)}" ${r.enabled ? 'checked' : ''}>
             <b>${esc(r.title)}</b>
             <span class="b-tag win">${esc(r.scheduleText)}</span>
+            ${r.audience ? `<span class="b-tag">${esc(r.audience)}</span>` : ''}
             ${r.notifyTelegram ? '<span class="b-tag time">同步 Telegram</span>' : ''}
-            ${r.completed ? '<span class="st-chip published"><i>✓</i>本周期已完成</span>' : (r.due ? '<span class="st-chip awaiting_user"><i>!</i>今日到期</span>' : '')}
-            ${href ? `<a href="${href}" target="_blank" rel="noopener noreferrer" style="font-size:12px;color:var(--accent)">打开链接 ↗</a>` : ''}
+            ${r.completed ? '<span class="st-chip published"><i>✓</i>本周期已读</span>' : (r.due ? '<span class="st-chip awaiting_user"><i>!</i>今日待办</span>' : '')}
+            ${r.note ? `<span class="fine" style="margin:0">${esc(r.note)}</span>` : ''}
           </div>
           <button class="btn" type="button" data-rem-del="${esc(r.id)}">删除</button>
-        </div>`;
-      }).join('') : '<div class="fine" style="margin:0 0 10px">暂未添加定时提醒规则。需要周报/月报提醒时在下方添加即可。</div>'}
+        </div>`).join('') : '<div class="fine" style="margin:0 0 10px">暂未添加定时提醒规则。可在下方自由添加周期填报提醒。</div>'}
       <div style="margin-top:10px;padding-top:12px;border-top:1px solid var(--line)">
         <div class="grid2">
-          <div><label class="lab" for="rem-title">提醒标题</label><input class="inp" id="rem-title" placeholder="例如：填写本周矩阵数据周报"></div>
-          <div><label class="lab" for="rem-url">填表或文档链接（可选）</label><input class="inp" id="rem-url" placeholder="https://..."></div>
-          <div><label class="lab" for="rem-type">提醒周期</label><select class="inp" id="rem-type"><option value="weekly">每周</option><option value="monthly">每月</option><option value="daily">每天</option><option value="once">单次指定日期</option></select></div>
+          <div><label class="lab" for="rem-title">填报事项</label><input class="inp" id="rem-title" placeholder="例如：每周自媒体数据表"></div>
+          <div><label class="lab" for="rem-audience">适用人员（可选）</label><input class="inp" id="rem-audience" placeholder="例如：全员 / 常规短剧负责人"></div>
           <div>
-            <label class="lab" for="rem-day">触发日期（周几 / 每月几号 / YYYY-MM-DD）</label>
-            <input class="inp" id="rem-day" value="5" placeholder="每周填 1-7（5=周五）；每月填 1-28；单次填 2026-12-10">
+            <label class="lab" for="rem-type">提醒周期</label>
+            <select class="inp" id="rem-type">
+              <option value="daily">每天</option>
+              <option value="weekly">每周指定星期</option>
+              <option value="every_n_days">每 N 天</option>
+              <option value="monthly">每月指定日期</option>
+              <option value="month_last_day">每月最后一天</option>
+              <option value="once">单次指定日期</option>
+            </select>
+          </div>
+          <div>
+            <label class="lab" for="rem-day">周期参数（每周填 1-7；每 N 天填天数；每月填 1-28；每天/月末留空）</label>
+            <input class="inp" id="rem-day" placeholder="例如：周五填 5；每 7 天填 7">
           </div>
         </div>
+        <label class="lab" for="rem-note">填写说明（可选）</label>
+        <input class="inp" id="rem-note" placeholder="例如：选择当周标签页">
         <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-top:10px">
           <label class="swrow" style="margin:0"><input class="switch" type="checkbox" id="rem-tg"><span>到期当天同步推送到 Telegram</span></label>
           <button class="btn pri" type="button" id="rem-add">添加定时提醒</button>
@@ -622,41 +638,38 @@ function renderBellOverlay() {
   if (bellOpen) {
     const due = rem.due || [];
     const listHtml = due.length
-      ? due.map(r => {
-          const href = safeUrl(r.url);
-          return `<div class="bell-item">
-            <div class="bell-item-top"><b>${esc(r.title)}</b><span class="b-tag win">${esc(r.scheduleText)}</span></div>
-            <div class="btns">
-              ${href ? `<a class="btn pri" href="${href}" target="_blank" rel="noopener noreferrer" style="padding:5px 12px;font-size:12px">去填写 ↗</a>` : ''}
-              <button class="btn" type="button" data-rem-done="${esc(r.id)}" style="padding:5px 12px;font-size:12px">标记已完成</button>
-            </div>
-          </div>`;
-        }).join('')
-      : '<div class="fine" style="margin:6px 0 10px">今天没有待处理的定时提醒。</div>';
+      ? due.map(r => `<div class="bell-item">
+          <div class="bell-item-top"><b>${esc(r.title)}</b><span class="b-tag win">${esc(r.scheduleText)}</span></div>
+          ${r.audience || r.note ? `<div class="fine" style="margin:0">${[r.audience, r.note].filter(Boolean).map(esc).join(' · ')}</div>` : ''}
+          <div class="btns">
+            <button class="btn pri" type="button" data-rem-done="${esc(r.id)}" style="padding:5px 14px;font-size:12px">已读</button>
+          </div>
+        </div>`).join('')
+      : '<div class="fine" style="margin:6px 0 10px">今天没有未读的定时工作提醒。</div>';
     bellHtml = `<div class="bell-pop" id="bell-pop">
       <div class="bell-pop-hd"><b>定时工作提醒（${due.length}）</b><a href="#/system" id="bell-manage" style="font-size:12px;color:var(--accent)">管理规则 →</a></div>
       ${listHtml}
+      ${due.length > 1 ? '<div class="btns" style="justify-content:flex-end;margin-top:4px"><button class="btn" type="button" id="rem-done-all" style="padding:5px 12px;font-size:12px">全部已读</button></div>' : ''}
     </div>`;
   }
   let modalHtml = '';
   if (!modalDismissed && (rem.popupDue || []).length > 0) {
-    const rows = rem.popupDue.map(r => {
-      const href = safeUrl(r.url);
-      return `<div class="modal-row">
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px"><b>${esc(r.title)}</b><span class="b-tag win">${esc(r.scheduleText)}</span></div>
-        <div class="btns">
-          ${href ? `<a class="btn pri" href="${href}" target="_blank" rel="noopener noreferrer">去填写 ↗</a>` : ''}
-          <button class="btn" type="button" data-rem-done="${esc(r.id)}">已完成（本周期不再弹）</button>
-        </div>
-      </div>`;
-    }).join('');
+    const rows = rem.popupDue.map(r => `<div class="modal-row">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+        <b>${esc(r.title)}</b>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">${r.audience ? `<span class="b-tag">${esc(r.audience)}</span>` : ''}<span class="b-tag win">${esc(r.scheduleText)}</span></div>
+      </div>
+      ${r.note ? `<div class="fine" style="margin:0">${esc(r.note)}</div>` : ''}
+      <div class="btns"><button class="btn pri" type="button" data-rem-done="${esc(r.id)}" style="padding:5px 14px;font-size:12.5px">已读</button></div>
+    </div>`).join('');
     modalHtml = `<div class="modal-mask" id="rem-modal">
       <div class="modal-card" role="dialog" aria-modal="true">
         <h3>今日工作提醒</h3>
-        <div class="modal-sub">今天有 ${rem.popupDue.length} 项定时填报任务待完成</div>
+        <div class="modal-sub">今天有 ${rem.popupDue.length} 项固定填报事项待查看</div>
         <div class="modal-list">${rows}</div>
         <div class="modal-ft">
-          <button class="btn" type="button" id="rem-snooze-all">今日稍后提醒</button>
+          <button class="btn" type="button" id="rem-snooze-all">稍后提醒</button>
+          <button class="btn pri" type="button" id="rem-done-all">全部已读</button>
         </div>
       </div>
     </div>`;
@@ -726,6 +739,13 @@ document.addEventListener('click', async (event) => {
     bellOpen = false;
     render();
   }
+  if (event.target.id === 'rem-done-all') {
+    modalDismissed = true;
+    bellOpen = false;
+    try { await postJson('/api/reminders', { action: 'complete_all' }); toast('已全部标为已读'); await load(); }
+    catch (error) { toast(error.message); render(); }
+    return;
+  }
   if (event.target.id === 'rem-snooze-all') {
     modalDismissed = true;
     try { await postJson('/api/reminders', { action: 'snooze_all' }); await load(); }
@@ -737,7 +757,7 @@ document.addEventListener('click', async (event) => {
     remDoneBtn.disabled = true;
     try {
       await postJson('/api/reminders', { action: 'complete', id: remDoneBtn.dataset.remDone });
-      toast('已标记本周期完成');
+      toast('已标为已读');
       await load();
     } catch (error) { toast(error.message); }
     finally { if (remDoneBtn.isConnected) remDoneBtn.disabled = false; }
@@ -751,9 +771,11 @@ document.addEventListener('click', async (event) => {
       const payload = {
         action: 'add',
         title: $('#rem-title').value,
-        url: $('#rem-url').value,
+        audience: $('#rem-audience')?.value || '',
+        note: $('#rem-note')?.value || '',
         scheduleType,
         dayOfWeek: scheduleType === 'weekly' ? Number(rawDay || 5) : 5,
+        intervalDays: scheduleType === 'every_n_days' ? Number(rawDay || 7) : 7,
         dayOfMonth: scheduleType === 'monthly' ? Number(rawDay || 1) : 1,
         onceDate: scheduleType === 'once' ? rawDay : '',
         notifyTelegram: $('#rem-tg').checked,
@@ -1036,6 +1058,28 @@ document.addEventListener('change', async (event) => {
       toast(error.message);
       input.checked = !input.checked;
       input.disabled = false;
+    }
+    return;
+  }
+  if (input.matches?.('[data-lifecycle]')) {
+    const handle = input.dataset.lifecycle;
+    const state = input.value;
+    let reason = '';
+    if (state === 'paused' || state === 'archived') {
+      const label = state === 'archived' ? '归档' : '暂搁';
+      const typed = prompt(`将 @${handle} 设为「${label}」（保留历史数据，不计入主盘与 KPI）。可填写原因：`, state === 'archived' ? '已归档，保留历史复盘' : '疑似限流，暂搁观察');
+      if (typed === null) { render(); return; }
+      reason = typed;
+    }
+    input.disabled = true;
+    try {
+      await postWatch({ action: 'lifecycle', handle, state, reason });
+      const labels = { active: '运营中', warming: '养号中', paused: '暂搁', archived: '已归档' };
+      toast(`已切换为「${labels[state] || state}」`);
+      await load();
+    } catch (error) {
+      toast(error.message);
+      render();
     }
     return;
   }
