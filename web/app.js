@@ -107,8 +107,11 @@ function vPosts(handle) {
        <div class="acct-top-nav"><a href="#/matrix">← 返回矩阵</a>${idToggle}</div>`;
 
   // 信息架构去重：深互动占比已由下方「互动构成」板块承接，此处仅展示互补的收藏‰
+  const noPosts30 = (acct?.posts ?? posts.length) === 0;
   const rateSub = acct?.bookmarkPermille == null ? '' : `收藏 ${esc(Number(acct.bookmarkPermille).toFixed(2))}‰`;
-  const cards = handle && acct ? `<div class="grid g4">${tile('当前粉丝', metricText(acct.followers), '', 'accent-blue')}${tile('近 30 天发帖', metricText(acct.posts ?? posts.length), acct.hashtagRate == null ? '' : `#标签率 ${acct.hashtagRate}%`, 'accent-indigo')}${tile('近 30 天浏览', metricText(acct.impressions), '', 'accent-amber')}${tile('整体互动率', acct.engagementRate == null ? '未获取' : `${esc(acct.engagementRate)}%`, rateSub, 'accent-green')}</div>` : '';
+  const impCardVal = acct?.impressions == null && noPosts30 ? '<span style="color:var(--t3);font-size:20px;font-weight:500">暂无发帖</span>' : metricText(acct?.impressions);
+  const rateCardVal = acct?.engagementRate == null ? (noPosts30 ? '<span style="color:var(--t3)">–</span>' : '未获取') : `${esc(acct.engagementRate)}%`;
+  const cards = handle && acct ? `<div class="grid g4">${tile('当前粉丝', metricText(acct.followers), '', 'accent-blue')}${tile('近 30 天发帖', metricText(acct.posts ?? posts.length), acct.hashtagRate == null ? '' : `#标签率 ${acct.hashtagRate}%`, 'accent-indigo')}${tile('近 30 天浏览', impCardVal, '', 'accent-amber')}${tile('整体互动率', rateCardVal, rateSub, 'accent-green')}</div>` : '';
   const quadScaleCtrl = `<span class="sec-tools"><span>中位数四象限</span><span class="seg-mini" role="group" aria-label="四象限横轴刻度"><button type="button" class="${quadScale === 'sqrt' ? 'on' : ''}" data-quad-scale="sqrt" title="开方展开，避免爆款把其他帖子挤在左侧">展开</button><button type="button" class="${quadScale === 'linear' ? 'on' : ''}" data-quad-scale="linear" title="按原始线性比例展示">线性</button></span></span>`;
   const charts = posts.length ? `<div class="grid2" style="margin-top:16px">
       <div>${sec('单帖浏览走势', '最近 20 条 · 含滚动中位基线')}<div class="panel"><div class="chartbox" id="c-post-bars"></div></div></div>
@@ -278,10 +281,14 @@ function vTraffic() {
         <div class="rep-post-meta">${meta}</div>
       </div>`;
     }
+    const wl = (S.watchlist || []).find(w => w.handle === row.handle);
+    const fanCell = row.followers == null && wl?.status === 'ok'
+      ? `<span style="color:var(--t3);cursor:help" data-tip="周期截止前该号尚未纳入监控，暂无该日历史粉丝快照；下个周期自动显示">–</span>`
+      : metricCell(row.followers);
     return `<tr>
       <td>${accountCell(row.handle, row.displayName)}</td>
       <td>${Editorial.groupPill(row.group)}</td>
-      <td class="n">${metricCell(row.followers)}</td>
+      <td class="n">${fanCell}</td>
       <td class="n">${growthCell(row.growth)}</td>
       <td class="n">${postCell}</td>
       <td class="n col-imp"><span class="num-mom"><span class="num-v">${metricCell(row.impressions)}</span><span class="mom-slot">${rowMomPill(row.compare)}</span></span></td>

@@ -168,6 +168,9 @@
       : '';
     return `<div class="hour-wrap"><div class="hour-grid"><div></div>${headers}${renderRow('工作日', hourData.weekday || [])}${renderRow('周末', hourData.weekend || [])}</div></div>${bestLine}`;
   }
+  function naCell(tip, text = '–') {
+    return `<span style="color:var(--t3);cursor:help" data-tip="${esc(tip)}">${esc(text)}</span>`;
+  }
   function permilleText(value) {
     if (value == null) return '<span style="color:var(--t3)">未获取</span>';
     const cls = Number(value) >= 10 ? ' class="bm-hi"' : '';
@@ -247,36 +250,48 @@
       const statusCell = hasAnomOrGap
         ? anomalyChips(row.anomalies, row.gap)
         : '<span class="st-chip published"><i>✓</i>正常</span>';
+      const noPosts = row.posts === 0;
+      const noInter = !noPosts && row.impressions != null && row.engagementRate === 0;
+      const growthCell = row.growth == null ? naCell('需积累跨周期粉丝快照后自动计算') : delta(row.growth);
+      const impCell = row.impressions == null && noPosts ? naCell('本周期暂无发帖') : marked(row.impressions, row);
+      const rateCell = row.engagementRate == null && noPosts ? naCell('本周期暂无发帖') : marked(row.engagementRate, row, row.engagementRate == null ? '' : '%');
+      const bmCell = row.bookmarkPermille == null && noPosts ? naCell('本周期暂无发帖') : permilleText(row.bookmarkPermille);
+      const deepCell = row.deepShare == null && noPosts
+        ? naCell('本周期暂无发帖')
+        : (row.deepShare == null && noInter ? naCell('本周期暂无互动，不计深互动占比') : num(row.deepShare, '%'));
+      const tagCell = row.hashtagRate == null ? naCell('本周期暂无发帖') : `${row.hashtagRate}%`;
       return `<tr>
       <td><a href="#/posts/${encodeURIComponent(row.identity)}"><b>${esc(accountTitle(row))}</b></a></td>
       ${showHandle ? `<td class="fine">@${esc(row.identity)}</td>` : ''}
       <td>${groupPill(row.group, row.list)}</td>
       ${showNote ? `<td>${row.note ? esc(row.note) : '<span style="color:var(--t3)">未填写</span>'}</td>` : ''}
       <td class="n">${marked(row.followers, row)}</td>
-      ${showGrowth ? `<td class="n">${row.growth == null ? marked(null, row) : delta(row.growth)}</td>` : ''}
+      ${showGrowth ? `<td class="n">${growthCell}</td>` : ''}
       <td class="n">${marked(row.posts, row)}</td>
-      <td class="n col-imp"><span class="num-mom"><span class="num-v">${marked(row.impressions, row)}</span><span class="mom-slot">${impMom}</span></span></td>
-      <td class="n">${marked(row.engagementRate, row, row.engagementRate == null ? '' : '%')}</td>
-      <td class="n">${permilleText(row.bookmarkPermille)}</td>
-      <td class="n">${num(row.deepShare, '%')}</td>
-      <td class="n">${row.hashtagRate == null ? '<span style="color:var(--t3)">–</span>' : `${row.hashtagRate}%`}</td>
+      <td class="n col-imp"><span class="num-mom"><span class="num-v">${impCell}</span><span class="mom-slot">${impMom}</span></span></td>
+      <td class="n">${rateCell}</td>
+      <td class="n">${bmCell}</td>
+      <td class="n">${deepCell}</td>
+      <td class="n">${tagCell}</td>
       <td>${viralCell(row)}</td>
       <td>${statusCell}</td>
     </tr>`;
     }).join('');
     const sumMom = sum.mom ? momBadge(sum.mom.impressionsPct, sum.mom.prevLabel, sum.mom.impressionsDelta, sum.mom.prevImpressions, true) : '';
+    const sumNoPosts = sum.posts === 0;
+    const sumGrowthCell = sum.growth == null ? naCell('需积累跨周期粉丝快照后自动计算') : delta(sum.growth);
     const foot = `<tfoot><tr style="font-weight:600;background:rgba(0,0,0,.025)">
       <td>合计</td>
       ${showHandle ? '<td></td>' : ''}
       <td>${listRows.length} 个号</td>
       ${showNote ? '<td></td>' : ''}
       <td class="n">${num(sum.followers)}</td>
-      ${showGrowth ? `<td class="n">${delta(sum.growth)}</td>` : ''}
+      ${showGrowth ? `<td class="n">${sumGrowthCell}</td>` : ''}
       <td class="n">${num(sum.posts)}</td>
-      <td class="n col-imp"><span class="num-mom"><span class="num-v">${num(sum.impressions)}</span><span class="mom-slot">${sumMom}</span></span></td>
-      <td class="n">${num(sum.engagementRate, '%')}</td>
-      <td class="n">${permilleText(sum.bookmarkPermille)}</td>
-      <td class="n">${num(sum.deepShare, '%')}</td>
+      <td class="n col-imp"><span class="num-mom"><span class="num-v">${sum.impressions == null && sumNoPosts ? naCell('本周期暂无发帖') : num(sum.impressions)}</span><span class="mom-slot">${sumMom}</span></span></td>
+      <td class="n">${sum.engagementRate == null && sumNoPosts ? naCell('本周期暂无发帖') : num(sum.engagementRate, '%')}</td>
+      <td class="n">${sum.bookmarkPermille == null && sumNoPosts ? naCell('本周期暂无发帖') : permilleText(sum.bookmarkPermille)}</td>
+      <td class="n">${sum.deepShare == null && sumNoPosts ? naCell('本周期暂无发帖') : num(sum.deepShare, '%')}</td>
       <td></td>
       <td>${viralChip}</td>
       <td>${sum.anomalyCount ? `<span class="st-chip awaiting_user">${sum.anomalyCount} 项提醒</span>` : '<span class="st-chip published"><i>✓</i>全部正常</span>'}</td>
@@ -1116,7 +1131,7 @@
           <div style="display:flex;align-items:center;gap:6px;min-width:0"><b>${esc(accountTitle(row))}</b>${groupPill(row.group, row.list)}</div>
           ${badge}
         </div>
-        <div class="sc-card-val">${r30.impressions == null ? '<span style="color:var(--t3);font-size:18px">未获取</span>' : esc(Number(r30.impressions).toLocaleString('zh-CN'))}</div>
+        <div class="sc-card-val">${r30.impressions == null ? (r30.posts === 0 ? '<span style="color:var(--t3);font-size:18px;font-weight:500" data-tip="近 30 天暂无发帖">暂无发帖</span>' : '<span style="color:var(--t3);font-size:18px">未获取</span>') : esc(Number(r30.impressions).toLocaleString('zh-CN'))}</div>
         <div class="sc-card-sub">
           <span>粉丝 <b>${row.followers == null ? '未获取' : esc(Number(row.followers).toLocaleString('zh-CN'))}</b></span>
           <span>30天 <b>${r30.posts ?? 0}</b>帖</span>
@@ -1124,7 +1139,7 @@
         </div>
         <div class="sc-curve" data-curve-handle="${esc(row.identity)}" data-curve-color="${color}"></div>
         <div class="sc-card-ft">
-          <span style="display:inline-flex;align-items:center;gap:5px;min-width:0;white-space:nowrap;overflow:hidden">${esc(label)} ${row.impressions == null ? '未获取' : esc(shortNum(row.impressions))}${cardMom ? ` ${cardMom}` : ` · ${row.posts ?? 0}帖`}</span>
+          <span style="display:inline-flex;align-items:center;gap:5px;min-width:0;white-space:nowrap;overflow:hidden">${esc(label)} ${row.impressions == null ? (row.posts === 0 ? '暂无发帖' : '未获取') : esc(shortNum(row.impressions))}${cardMom ? ` ${cardMom}` : ` · ${row.posts ?? 0}帖`}</span>
           <span style="color:var(--accent);flex:none">查看单号 →</span>
         </div>
       </div>`;
