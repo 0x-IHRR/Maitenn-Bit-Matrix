@@ -102,8 +102,10 @@
 
 ---
 
-## 四、第 3 期（后续按需扩展）
+## 四、第 3 期（已完成落地）
 
-- **独立 AI API 支持**：在系统页增加 OpenAI 兼容接口配置（Base URL + API Key + Model，零依赖 `fetch` 调用 `/chat/completions`），让没有安装 T3 / MCP 客户端的独立用户也能一键生成量化大白话运营建议。
-- **转化 KPI 扩展**：未来接入落地页/商品转化数据后，复用 `kpi.json` 扩展转化率、有效线索等月度目标。
+- **AI Agent 懒人自动安装 Prompt**：在系统页与 `README.md` 内置一键复制给 AI Agent 自动拉仓、装 `twitter-cli`、查登录、配 `launchd` 常驻服务的标准 Prompt。
+- **独立 AI API 支持（OpenAI 兼容）**：新建零依赖 `lib/ai-briefing.mjs` 与 `POST /api/ai`，在系统页支持一键预设（DeepSeek / OpenAI / OpenRouter / Gemini 兼容 / Ollama 本地）、安全保存（留空保留原 Key，永不明文回显）与「立即用 AI 生成今日建议」，自动输出大白话可量化建议写回 `briefing.json`。
+- **后续预留扩展**：未来接入落地页/商品转化数据后，复用 `kpi.json` 扩展转化率、有效线索等月度目标。
+
 

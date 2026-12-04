@@ -10,6 +10,7 @@ import { COOKIE_NAME, cookieHeader, ensureAccessKey, keyEqual, readCookie } from
 import { requestAllowed } from './lib/guard.mjs';
 import { readTunnel } from './lib/tunnel.mjs';
 import { readBriefing } from './lib/insights.mjs';
+import { generateAiBriefing, readAiConfig, writeAiConfig } from './lib/ai-briefing.mjs';
 import { computeKpiProgress, writeKpiConfig } from './lib/kpi.mjs';
 import { loadAccountAnalytics, loadAccountCurves, loadMatrixBundle, loadPosts } from './lib/matrix-query.mjs';
 import { readTelegramConfig, sendTelegramText, writeTelegramConfig } from './lib/notify.mjs';
@@ -76,7 +77,7 @@ function send(res, code, body, type = 'application/json; charset=utf-8', extra =
   res.end(raw);
 }
 
-const FINGERPRINT_FILES = ['monitor.db', 'monitor.db-wal', 'briefing.json', 'kpi.json', 'telegram.json', 'quota.json', 'watchlist.csv'];
+const FINGERPRINT_FILES = ['monitor.db', 'monitor.db-wal', 'briefing.json', 'kpi.json', 'telegram.json', 'ai.json', 'quota.json', 'watchlist.csv'];
 function dataFingerprint(dataDir, opsState, epoch) {
   const parts = [String(epoch), shanghaiDate(new Date()), opsState.running ? '1' : '0', opsState.finishedAt || '', opsState.env?.checkedAt || ''];
   for (const name of FINGERPRINT_FILES) {
@@ -96,6 +97,16 @@ function telegramPublicStatus(dataDir) {
     enabled: tg.enabled,
     hasToken: Boolean(tg.botToken),
     chatId: tg.chatId || '',
+  };
+}
+
+function aiPublicStatus(dataDir) {
+  const ai = readAiConfig(dataDir);
+  return {
+    enabled: ai.enabled,
+    hasKey: Boolean(ai.apiKey),
+    baseUrl: ai.baseUrl || '',
+    model: ai.model || '',
   };
 }
 
@@ -152,6 +163,7 @@ function statusBody(dataDir, db, opsState = null) {
     accountAnalytics: loadAccountAnalytics(db, now, posts),
     kpi: computeKpiProgress(db, dataDir, now),
     telegram: telegramPublicStatus(dataDir),
+    ai: aiPublicStatus(dataDir),
     ops: opsState || { running: false, task: '', startedAt: '', finishedAt: '', lastResult: null, lastError: '', env: null },
     briefing: readBriefing(dataDir),
     reports: reportsFor(db, now),
@@ -314,6 +326,25 @@ export function createHandler({ appRoot, dataDir, key, db, twitterBin = 'twitter
         writeTelegramConfig(dataDir, { botToken: token, chatId, enabled });
         invalidateCache();
         return send(res, 200, { ok: true, telegram: telegramPublicStatus(dataDir) });
+      } catch (error) { return send(res, 400, { error: error.message }); }
+    }
+    if (req.method === 'POST' && url.pathname === '/api/ai') {
+      const body = await readJson(req);
+      if (!body) return send(res, 400, { error: '请求格式不对' });
+      try {
+        const current = readAiConfig(dataDir);
+        if (body.action === 'generate') {
+          const briefing = await generateAiBriefing({ db, dataDir, config: current, fetchImpl: fetchImpl || fetch });
+          invalidateCache();
+          return send(res, 200, { ok: true, briefing });
+        }
+        const keyVal = String(body.apiKey || '').trim() || current.apiKey;
+        const baseUrl = String(body.baseUrl ?? current.baseUrl).trim();
+        const model = String(body.model ?? current.model).trim();
+        const enabled = body.enabled !== false && body.enabled !== 0;
+        writeAiConfig(dataDir, { baseUrl, apiKey: keyVal, model, enabled });
+        invalidateCache();
+        return send(res, 200, { ok: true, ai: aiPublicStatus(dataDir) });
       } catch (error) { return send(res, 400, { error: error.message }); }
     }
     if (req.method === 'POST' && url.pathname === '/api/ops') {

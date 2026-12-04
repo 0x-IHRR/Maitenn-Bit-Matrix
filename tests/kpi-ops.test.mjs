@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { openDatabase } from '../lib/db.mjs';
 import { computeKpiProgress, kpiPeriodWindow, readKpiConfig, writeKpiConfig } from '../lib/kpi.mjs';
+import { generateAiBriefing, readAiConfig, writeAiConfig } from '../lib/ai-briefing.mjs';
 import { inspectTwitterEnv, loadPostDetail } from '../lib/ops.mjs';
 import { startServer } from '../server.mjs';
 
@@ -158,6 +159,90 @@ test('第 2 期本机接口 /api/kpi /api/telegram /api/ops /api/post 与缓存�
     // 4. 单帖详情 404 检查
     const missPost = await fetch(`${base}/api/post?id=nope`, { headers: { cookie: `xm_key=${started.key}` } });
     assert.equal(missPost.status, 404);
+  } finally {
+    await new Promise(resolve => started.server.close(resolve));
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('第 3 期独立 AI API 配置、安全不回显 Key 与生成大白话运营建议闭环', async () => {
+  const dir = tempDir();
+  let calledUrl = '';
+  let calledAuth = '';
+  const started = await startServer({
+    dataDir: dir,
+    port: 0,
+    fetchImpl: async (url, init) => {
+      calledUrl = String(url);
+      calledAuth = init.headers.authorization || '';
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          choices: [{
+            message: {
+              content: '```json\n{"headline":"自有号近7天起量平稳，短剧号领跑","do_more":["发帖后30分钟内自评1条，每天回复15条对标帖"],"do_less":["暂停正文直贴外链3天"],"watch":["盯紧越界短剧日曝光"]}\n```',
+            },
+          }],
+        }),
+      };
+    },
+  });
+  try {
+    const base = `http://127.0.0.1:${started.port}`;
+    const headers = { cookie: `xm_key=${started.key}`, origin: base, 'content-type': 'application/json' };
+
+    // 非法 URL 应拒绝
+    const bad = await fetch(`${base}/api/ai`, { method: 'POST', headers, body: JSON.stringify({ baseUrl: 'ftp://bad', model: 'm', apiKey: 'k' }) });
+    assert.equal(bad.status, 400);
+
+    // 正常保存，不回显 API Key 明文
+    const saveRes = await fetch(`${base}/api/ai`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ enabled: true, baseUrl: 'https://api.deepseek.com/v1/', model: 'deepseek-chat', apiKey: 'sk-super-secret-999' }),
+    });
+    assert.equal(saveRes.status, 200);
+    const saveBody = await saveRes.json();
+    assert.equal(saveBody.ai.enabled, true);
+    assert.equal(saveBody.ai.hasKey, true);
+    assert.equal(JSON.stringify(saveBody).includes('sk-super-secret-999'), false);
+
+    // 留空 Key 修改模型名应保留原 Key
+    const updateRes = await fetch(`${base}/api/ai`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ enabled: true, baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-reasoner', apiKey: '' }),
+    });
+    assert.equal(updateRes.status, 200);
+    assert.equal(readAiConfig(dir).apiKey, 'sk-super-secret-999');
+    assert.equal(readAiConfig(dir).model, 'deepseek-reasoner');
+
+    // 一键生成运营建议并写回 briefing.json（自动剥离 Markdown 代码块）
+    const genRes = await fetch(`${base}/api/ai`, { method: 'POST', headers, body: JSON.stringify({ action: 'generate' }) });
+    assert.equal(genRes.status, 200);
+    const genBody = await genRes.json();
+    assert.equal(calledUrl, 'https://api.deepseek.com/v1/chat/completions');
+    assert.equal(calledAuth, 'Bearer sk-super-secret-999');
+    assert.equal(genBody.briefing.headline.includes('自有号近7天起量平稳'), true);
+    assert.equal(genBody.briefing.dataWindow.includes('deepseek-reasoner'), true);
+
+    // Ollama 本地地址允许免 Key 保存
+    writeAiConfig(dir, { baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen2.5:14b', apiKey: '' });
+    assert.equal(readAiConfig(dir).enabled, true);
+
+    // 验证 generateAiBriefing 直接调用同样正常
+    const db = started.db;
+    const direct = await generateAiBriefing({
+      db,
+      dataDir: dir,
+      fetchImpl: async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({ choices: [{ message: { content: '{"headline":"本地模型结论","do_more":["晚8点发2帖"],"do_less":["少发外链"]}' } }] }),
+      }),
+    });
+    assert.equal(direct.headline, '本地模型结论');
   } finally {
     await new Promise(resolve => started.server.close(resolve));
     fs.rmSync(dir, { recursive: true, force: true });

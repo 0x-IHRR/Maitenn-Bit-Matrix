@@ -2,7 +2,20 @@
 
 只读公开 X 数据的矩阵监控系统。不发帖，不点赞、关注、评论、转发或私信；不使用付费 X API，不存账号密码，无浏览器自动化代码。
 
-零 npm 依赖，只需要 Node >= 22（内置 SQLite），支持 macOS 与 Linux 本机或云端部署。
+零 npm 依赖，只需要 Node >= 22.13（内置 SQLite），支持 macOS 与 Linux 本机或云端部署。
+
+> **懒人一键部署（复制发给 Claude / Codex / Cursor / Antigravity 等 AI Agent 自动装好）**：
+>
+> ```text
+> 请帮我部署并配置本机 X 矩阵数据监控看板（严格只读采集）：
+> 1. 克隆仓库（如尚未拉取）：git clone https://github.com/0x-IHRR/Maitenn-Bit-Matrix.git && cd Maitenn-Bit-Matrix
+> 2. 检查 Node 版本须 >= 22.13（项目零 npm 依赖，无需 npm install）。
+> 3. 检查并安装只读采集工具 twitter-cli（优先 pipx install twitter-cli，其次 uv tool install twitter-cli）。
+> 4. 运行 twitter status --json 检查 X 会话是否已登录；若未登录，引导我在本机 Chrome 打开 https://x.com/login 登录只读观察号后再复测。
+> 5. 运行 npm run launchd:install 安装并启动 macOS 常驻监控服务（127.0.0.1:8791）及每日定时抓取任务。
+> 6. 如需接入当前 AI 客户端作为 MCP 分析工具，将仓库根目录的 mcp.mjs 注册为本地 stdio MCP Server。
+> 7. 完成后打开本机看板确认运行正常（全程不要在聊天中打印任何密钥明文）。
+> ```
 
 ## 快速开始（本机 / 云端）
 

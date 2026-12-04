@@ -364,6 +364,23 @@ function runLabel(status) {
 function deadLabel(status) {
   return { dead: '已失效', suspended: '已封禁', not_found: '查无此号' }[status] || '未获取';
 }
+const AGENT_INSTALL_PROMPT = `请帮我部署并配置本机 X 矩阵数据监控看板（严格只读采集）：
+1. 克隆仓库（如尚未拉取）：git clone https://github.com/0x-IHRR/Maitenn-Bit-Matrix.git && cd Maitenn-Bit-Matrix
+2. 检查 Node 版本须 >= 22.13（项目零 npm 依赖，无需 npm install）。
+3. 检查并安装只读采集工具 twitter-cli（优先 pipx install twitter-cli，其次 uv tool install twitter-cli）。
+4. 运行 twitter status --json 检查 X 会话是否已登录；若未登录，引导我在本机 Chrome 打开 https://x.com/login 登录只读观察号后再复测。
+5. 运行 npm run launchd:install 安装并启动 macOS 常驻监控服务（127.0.0.1:8791）及每日定时抓取任务。
+6. 如需接入当前 AI 客户端作为 MCP 分析工具，将仓库根目录的 mcp.mjs 注册为本地 stdio MCP Server。
+7. 完成后打开本机看板确认运行正常（全程不要在聊天中打印任何密钥明文）。`;
+
+const AI_PRESETS = {
+  deepseek: { baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat' },
+  openai: { baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
+  openrouter: { baseUrl: 'https://openrouter.ai/api/v1', model: 'google/gemini-2.5-flash' },
+  gemini: { baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', model: 'gemini-2.5-flash' },
+  ollama: { baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen2.5:14b' },
+};
+
 function vSystem() {
   const quota = S.quota || {};
   const runs = S.runs || [];
@@ -371,6 +388,7 @@ function vSystem() {
   const conflicts = S.conflicts || [];
   const kpi = S.kpi || { target: 0, cycleStartDay: 1, actual: 0 };
   const tg = S.telegram || { enabled: false, hasToken: false, chatId: '' };
+  const ai = S.ai || { enabled: false, hasKey: false, baseUrl: '', model: '' };
   const ops = S.ops || { running: false, task: '', lastResult: null, lastError: '', env: null };
   const env = ops.env;
 
@@ -452,8 +470,51 @@ function vSystem() {
       <div>${opsNote}</div>
     </div>
 
-    ${sec('采集环境与 Twitter CLI 账号引导', '只读采集通道状态')}
-    <div class="panel">${envBody}</div>
+    ${sec('采集环境与 Twitter CLI 账号引导', '只读采集通道状态 · 支持复制给 AI 自动装好')}
+    <div class="panel">
+      ${envBody}
+      <div class="agent-prompt">
+        <div class="agent-prompt-bar">
+          <span style="font-size:13px;color:var(--t2)"><b>懒人自动配置</b>：不想手动装环境？一键复制 Prompt 发给 Claude / Codex / Cursor 等 AI Agent 自动帮你装好</span>
+          <button class="btn pri" type="button" id="copy-agent-prompt">复制 AI 自动安装 Prompt</button>
+        </div>
+        <details style="margin-top:6px;border-top:0;padding:4px 0 0">
+          <summary style="font-size:12px;color:var(--t3)">预览完整自动安装 Prompt</summary>
+          <pre>${esc(AGENT_INSTALL_PROMPT)}</pre>
+        </details>
+      </div>
+    </div>
+
+    ${sec('AI 分析接口配置（独立模式）', '可选：不靠 T3 / MCP 也能直接连 OpenAI 兼容 API 生成今日建议')}
+    <div class="panel">
+      <div class="ph">
+        <h3>OpenAI 兼容接口</h3>
+        <span class="note">${ai.enabled ? `✓ 已就绪（${esc(ai.model)}）` : '未配置（当前默认走外部 MCP 客户端）'}</span>
+      </div>
+      <div class="btns" style="margin-bottom:8px">
+        <button class="btn" type="button" data-ai-preset="deepseek">DeepSeek</button>
+        <button class="btn" type="button" data-ai-preset="openai">OpenAI</button>
+        <button class="btn" type="button" data-ai-preset="openrouter">OpenRouter</button>
+        <button class="btn" type="button" data-ai-preset="gemini">Gemini 兼容</button>
+        <button class="btn" type="button" data-ai-preset="ollama">Ollama 本地</button>
+      </div>
+      <div class="grid2">
+        <div>
+          <label class="lab" for="ai-base-url">Base URL</label>
+          <input class="inp" id="ai-base-url" value="${esc(ai.baseUrl || '')}" placeholder="例如 https://api.deepseek.com/v1">
+        </div>
+        <div>
+          <label class="lab" for="ai-model">Model 模型名</label>
+          <input class="inp" id="ai-model" value="${esc(ai.model || '')}" placeholder="例如 deepseek-chat / gpt-4o-mini">
+        </div>
+      </div>
+      <label class="lab" for="ai-key">API Key（本地 Ollama 可留空）</label>
+      <input class="inp" id="ai-key" type="password" autocomplete="off" placeholder="${ai.hasKey ? '已保存，留空保留原 API Key' : '输入你的 API Key（仅保存在本机 600 权限文件）'}">
+      <div class="btns" style="margin-top:12px">
+        <button class="btn pri" type="button" id="ai-save">保存 AI 配置</button>
+        <button class="btn" type="button" id="ai-generate">立即用 AI 生成今日建议</button>
+      </div>
+    </div>
 
     <div class="sys-2col sys-itg">
       <div class="panel">
@@ -533,7 +594,7 @@ function syncProbePoll() {
     probePollTimer = setInterval(() => {
       if (document.hidden) return;
       const ae = document.activeElement;
-      if (ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName) && /^(wl|kpi|tg)-/.test(ae.id || '')) return;
+      if (ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName) && /^(wl|kpi|tg|ai)-/.test(ae.id || '')) return;
       load();
     }, 2000);
   } else if (!needPoll && probePollTimer) {
@@ -635,6 +696,48 @@ document.addEventListener('click', async (event) => {
       await load();
     } catch (error) { toast(error.message); }
     finally { if (syncBtn.isConnected) syncBtn.disabled = false; }
+    return;
+  }
+  if (event.target.id === 'copy-agent-prompt') {
+    try { await navigator.clipboard.writeText(AGENT_INSTALL_PROMPT); toast('已复制 AI 自动安装 Prompt'); }
+    catch { toast('请展开下方文本手动复制'); }
+    return;
+  }
+  const aiPresetBtn = event.target.closest('[data-ai-preset]');
+  if (aiPresetBtn) {
+    const preset = AI_PRESETS[aiPresetBtn.dataset.aiPreset];
+    if (preset) {
+      if ($('#ai-base-url')) $('#ai-base-url').value = preset.baseUrl;
+      if ($('#ai-model')) $('#ai-model').value = preset.model;
+      toast(`已填入 ${aiPresetBtn.textContent} 预设`);
+    }
+    return;
+  }
+  if (event.target.id === 'ai-save') {
+    event.target.disabled = true;
+    try {
+      await postJson('/api/ai', {
+        enabled: true,
+        baseUrl: $('#ai-base-url').value,
+        model: $('#ai-model').value,
+        apiKey: $('#ai-key').value,
+      });
+      toast('AI 接口配置已保存');
+      await load();
+    } catch (error) { toast(error.message); }
+    finally { if (event.target.isConnected) event.target.disabled = false; }
+    return;
+  }
+  if (event.target.id === 'ai-generate') {
+    event.target.disabled = true;
+    const oldText = event.target.textContent;
+    event.target.textContent = '正在分析生成中…';
+    try {
+      await postJson('/api/ai', { action: 'generate' });
+      toast('已生成最新明日运营建议，去大屏查看');
+      await load();
+    } catch (error) { toast(error.message); }
+    finally { if (event.target.isConnected) { event.target.disabled = false; event.target.textContent = oldText; } }
     return;
   }
   const copyBtn = event.target.closest('[data-copy]');
