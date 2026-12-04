@@ -52,9 +52,16 @@
     const parts = [];
     for (const item of anomalies || []) {
       const cls = item.level === 'bad' ? 'failed' : 'awaiting_user';
-      parts.push(`<span class="st-chip ${cls}" title="${esc(item.detail || '')}"><i>!</i>${esc(item.label)}</span>`);
+      const lines = Array.isArray(item.reasons) && item.reasons.length ? item.reasons : (item.detail ? [item.detail] : []);
+      const level = item.level === 'bad' ? 'bad' : 'warn';
+      parts.push(`<span class="st-chip ${cls} anom-chip" tabindex="0" data-tip-title="${esc(item.label)}" data-tip-level="${level}" data-tip-lines="${esc(JSON.stringify(lines))}"><i>!</i>${esc(item.label)}</span>`);
     }
-    if (gap) parts.push(`<span class="st-chip idle">${esc(gap)}</span>`);
+    if (gap) {
+      const gapLines = gap === '本次未取全'
+        ? ['单轮拉取已达翻页上限，仍有更早帖子未进入本轮统计']
+        : [gap];
+      parts.push(`<span class="st-chip idle anom-chip" tabindex="0" data-tip-title="${esc(gap)}" data-tip-level="idle" data-tip-lines="${esc(JSON.stringify(gapLines))}">${esc(gap)}</span>`);
+    }
     if (!parts.length) return '<span style="color:var(--t3)">–</span>';
     return `<div class="anom-wrap">${parts.join('')}</div>`;
   }

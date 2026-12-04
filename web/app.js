@@ -338,7 +338,61 @@ document.addEventListener('change', async (event) => {
   try { await postWatch({ action: 'enable', handle: input.dataset.enable, enabled: input.checked }); await load(); }
   catch (error) { toast(error.message); input.checked = !input.checked; input.disabled = false; }
 });
-addEventListener('hashchange', () => { if (S) { render(); scrollTo(0, 0); } });
-addEventListener('resize', () => after());
+let anomPopEl = null;
+let anomAnchorEl = null;
+function hideAnomPop() {
+  anomAnchorEl = null;
+  if (anomPopEl) anomPopEl.classList.remove('show');
+}
+function showAnomPop(chipEl) {
+  if (!chipEl) return;
+  let lines = [];
+  try { lines = JSON.parse(chipEl.dataset.tipLines || '[]'); } catch { lines = []; }
+  if (!Array.isArray(lines) || !lines.length) return;
+  if (!anomPopEl) {
+    anomPopEl = document.createElement('div');
+    anomPopEl.id = 'anom-pop';
+    anomPopEl.setAttribute('role', 'tooltip');
+    document.body.append(anomPopEl);
+  }
+  const title = chipEl.dataset.tipTitle || '';
+  const level = ['bad', 'warn', 'idle'].includes(chipEl.dataset.tipLevel) ? chipEl.dataset.tipLevel : 'warn';
+  anomPopEl.className = level;
+  anomPopEl.innerHTML = `<div class="ap-hd"><b>${esc(title)}</b><span>打标依据</span></div><ul>${lines.map(line => `<li>${esc(line)}</li>`).join('')}</ul>`;
+  anomPopEl.style.left = '-9999px';
+  anomPopEl.style.top = '-9999px';
+  anomPopEl.classList.add('show');
+  const rect = chipEl.getBoundingClientRect();
+  const pop = anomPopEl.getBoundingClientRect();
+  const margin = 12;
+  let left = rect.left + rect.width / 2 - pop.width / 2;
+  left = Math.max(margin, Math.min(window.innerWidth - pop.width - margin, left));
+  let top = rect.top - pop.height - 8;
+  if (top < margin) top = rect.bottom + 8;
+  anomPopEl.style.left = `${Math.round(left)}px`;
+  anomPopEl.style.top = `${Math.round(top)}px`;
+  anomAnchorEl = chipEl;
+}
+document.addEventListener('pointerover', (event) => {
+  const chipEl = event.target.closest?.('.anom-chip');
+  if (chipEl) showAnomPop(chipEl);
+});
+document.addEventListener('pointerout', (event) => {
+  if (!anomAnchorEl) return;
+  const leaving = event.target.closest?.('.anom-chip');
+  if (!leaving) return;
+  if (event.relatedTarget && leaving.contains(event.relatedTarget)) return;
+  hideAnomPop();
+});
+document.addEventListener('focusin', (event) => {
+  const chipEl = event.target.closest?.('.anom-chip');
+  if (chipEl) showAnomPop(chipEl);
+});
+document.addEventListener('focusout', (event) => {
+  if (event.target.closest?.('.anom-chip')) hideAnomPop();
+});
+addEventListener('scroll', hideAnomPop, true);
+addEventListener('hashchange', () => { hideAnomPop(); if (S) { render(); scrollTo(0, 0); } });
+addEventListener('resize', () => { hideAnomPop(); after(); });
 load();
 setInterval(() => { if (!document.hidden && S) load(); }, 60000);

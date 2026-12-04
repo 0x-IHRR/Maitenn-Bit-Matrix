@@ -69,11 +69,18 @@ test('异常检测能识别搜索不可见、疑似限流与突击连发', () =>
     { createdAt: '2026-12-03T05:00:00Z', impressions: 8000 },
     { createdAt: '2026-11-25T05:00:00Z', impressions: 7000 },
   ];
-  const tags = detectAnomalies({ search_visible: 0 }, posts, now);
+  const tags = detectAnomalies({ search_visible: 0, search_checked_at: '2026-12-03T11:30:00Z' }, posts, now);
   const codes = tags.map(t => t.code);
   assert.equal(codes.includes('search_hidden'), true);
   assert.equal(codes.includes('suspected_throttle'), true);
   assert.equal(codes.includes('cadence_burst'), true);
+  const throttle = tags.find(t => t.code === 'suspected_throttle');
+  assert.equal(Array.isArray(throttle.reasons) && throttle.reasons.length >= 2, true);
+  assert.equal(throttle.reasons[0].includes('40 / 60 / 50'), true);
+  const hidden = tags.find(t => t.code === 'search_hidden');
+  assert.equal(hidden.reasons.some(r => r.includes('2026-12-03')), true);
+  const burst = tags.find(t => t.code === 'cadence_burst');
+  assert.equal(burst.reasons.some(r => r.includes('6 条')), true);
 
   // 先正常多发、后休更 4 天，不应误报突击连发
   const reversePosts = Array.from({ length: 6 }, (_, i) => ({
