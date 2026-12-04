@@ -198,12 +198,6 @@ summary .lg{--s:24px}summary b{width:70px;font-weight:600;flex:none}summary span
 .cal-lg{display:flex;gap:18px;flex-wrap:wrap;margin-top:12px;font-size:12px;color:var(--t2)}
 @media (max-width:760px){.cal-d{min-height:84px;padding:5px}.cal-e img{display:none}.cal-e b{font-size:11px}.cal-e span{display:none}}
 
-/* 比特接入控件：沿用原生系统页与表单组件。 */
-.bt-scope{font-size:12px;color:var(--t2);display:flex;align-items:center;gap:6px;white-space:nowrap}.bt-scope select{font:inherit;max-width:180px;border:1px solid var(--line2);padding:6px 9px;border-radius:999px;background:#fff;color:var(--t1)}#bt-profiles-panel{margin-bottom:20px}.bt-error{color:var(--crit)}.bt-profile summary b{width:auto;max-width:220px;overflow:hidden;text-overflow:ellipsis}.bt-profile summary{padding:5px 0}.bt-profile .btns{margin-top:12px}.bt-switching #app,.bt-switching #screen{opacity:.4;pointer-events:none}
-@media(max-width:1100px){.bt-scope{order:4}}
-.top:has(.bt-scope){flex-wrap:wrap}
-.bt-scope-conflict{position:fixed;z-index:100;top:12px;left:50%;transform:translateX(-50%);max-width:calc(100vw - 24px);padding:12px 16px;border-radius:12px;background:var(--warn-bg);color:var(--warn);box-shadow:var(--shadow-h);font-size:13px}.bt-scope-conflict .btn{margin-left:6px}
-
 /* 辨识度语义标签、算法备忘条、运营建议卡与发帖时段热力格 */
 .algo-ribbon{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:9px 14px;margin-bottom:14px;border-radius:12px;background:linear-gradient(90deg,rgba(79,70,229,.07),rgba(0,113,227,.05));border:1px solid rgba(79,70,229,.14);font-size:12.5px;color:#312e81}
 .algo-ribbon b{font-weight:600}.algo-ribbon button{border:0;background:transparent;color:#6366f1;cursor:pointer;font-size:15px;line-height:1;padding:2px 4px}

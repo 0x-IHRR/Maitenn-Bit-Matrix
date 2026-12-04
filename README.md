@@ -147,7 +147,7 @@ MCP 客户端配置示例（也可以直接在看板「系统 → 高级配置 �
   "mcpServers": {
     "x-matrix-monitor": {
       "command": "node",
-      "args": ["/path/to/BT-MultiMedia/mcp.mjs"],
+      "args": ["/path/to/MultiMedia/mcp.mjs"],
       "env": {
         "XM_DATA_DIR": "/Users/<you>/x-matrix-monitor-data"
       }
