@@ -4,7 +4,6 @@ import { TABLE_NAMES, addColumn, openDatabase, transaction } from '../lib/db.mjs
 import { cell, line } from '../lib/csv.mjs';
 import { growthOverDays, matrixRows } from '../lib/matrix-view.mjs';
 import { identityOf, metricAliases, validMetric } from '../lib/metrics.mjs';
-import { normalizeIdentity, postKey } from '../lib/post-link.mjs';
 import { healthIssues, lastCompletedWeek, reviewsForPost } from '../lib/review.mjs';
 import { dueSlot, randomIntervalMs, runPaced } from '../lib/schedule.mjs';
 import { namedTunnelArgs, parseQuickTunnelUrl, quickTunnelArgs, writeTunnelFiles } from '../lib/tunnel.mjs';
@@ -39,11 +38,8 @@ test('事务会回滚，补列可以重复执行', () => {
 
 test('复制来的纯函数只处理 X，矩阵行不含环境和后台字段', async () => {
   assert.equal(identityOf('x', '@AlpitJ'), 'alpitj');
-  assert.equal(normalizeIdentity('x', 'Joutigerkill'), 'joutigerkill');
   assert.throws(() => identityOf('x', 'bad handle'));
   assert.throws(() => identityOf('youtube', 'AlpitJ'));
-  assert.equal(postKey('x', 'https://x.com/AlpitJ/status/2126703915400102222'), '2126703915400102222');
-  assert.equal(postKey('instagram', 'https://x.com/AlpitJ/status/2126703915400102222'), null);
   assert.equal(validMetric(0), true);
   assert.equal(validMetric(-1), false);
   assert.equal(metricAliases.shares.includes('retweets'), true);

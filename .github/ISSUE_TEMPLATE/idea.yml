@@ -1,10 +1,11 @@
-name: 想要的功能
-description: 你希望麦田多做点什么
+name: 功能建议（Feature Request）
+description: 希望为 X 矩阵数据监控新增或改进的功能
 labels: [enhancement]
 body:
   - type: textarea
     id: idea
     attributes:
-      label: 你想做成什么事
-      description: 先说你遇到的场景，再说希望怎么解决
-    validations: { required: true }
+      label: 你的使用场景与想法
+      description: 先描述你当前遇到的运营/监控场景，再说明希望工具如何帮你解决
+    validations:
+      required: true

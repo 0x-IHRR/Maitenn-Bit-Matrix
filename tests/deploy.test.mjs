@@ -47,7 +47,7 @@ setInterval(() => {}, 1000);
     assert.equal(started.code, 0, started.out);
     const key = fs.readFileSync(path.join(dataDir, 'access.key'), 'utf8').trim();
     assert.equal(started.out.includes(key), false);
-    assert.match(started.out, /私下发给方正/);
+    assert.match(started.out, /私下分享给授权成员/);
     const health = await fetchAuthed(`http://127.0.0.1:${port}/api/health`, key);
     assert.equal(health.status, 200);
     assert.equal((await health.json()).product, 'x-matrix-monitor');

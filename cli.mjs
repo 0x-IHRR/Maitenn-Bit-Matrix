@@ -114,7 +114,7 @@ async function captureTunnel(cfg, key, logFile) {
   const url = parseQuickTunnelUrl(readLog(logFile));
   if (!url) return false;
   const written = writeTunnelFiles(cfg.dataDir, { base: url, key });
-  if (written.changed) console.log(`隧道基址已更新。完整链接在 ${written.publicPath}。请私下发给方正，不要发到群里，也不要提交到仓库。`);
+  if (written.changed) console.log(`隧道基址已更新。完整链接在 ${written.publicPath}。请仅私下分享给授权成员，不要发到群里，也不要提交到仓库。`);
   else console.log('隧道基址未变。');
   return true;
 }

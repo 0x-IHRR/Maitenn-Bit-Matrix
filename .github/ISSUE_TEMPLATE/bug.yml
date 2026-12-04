@@ -1,27 +1,32 @@
-name: 出问题了
-description: 某个平台没填上、数据没采到、网页显示不对
+name: 问题反馈（Bug Report）
+description: 数据采集异常、页面显示不对、指标计算或系统配置故障
 labels: [bug]
 body:
   - type: dropdown
     id: part
     attributes:
-      label: 哪一块
-      options: [数据采集（粉丝 / 帖子）, 复盘 / 周报, 网页大屏, 账号管理, 健康检查, 飞书或 Telegram 通知, 其他]
-    validations: { required: true }
-  - type: dropdown
-    id: platform
-    attributes:
-      label: 哪个平台
-      multiple: true
-      options: [B站, 抖音, 小红书, 视频号, YouTube, X, 自有站点, 不涉及]
+      label: 问题模块
+      options:
+        - 数据大屏 / KPI / 图表
+        - 矩阵分析 / 单号详情 / 热力图
+        - 流量报表 / 复盘 / 周表导出
+        - 日历 / 单帖详情
+        - 观察名单 / 生命周期 / CSV 同步
+        - 采集通道（twitter-cli / 搜索体检 / launchd）
+        - AI 简报 / MCP 接入 / Telegram 通知 / 定时提醒
+        - 其他
+    validations:
+      required: true
   - type: textarea
     id: what
     attributes:
-      label: 发生了什么
-      description: 期望是什么、实际是什么。可以贴页面地址和接口返回（记得去掉账号和通知凭据）
-    validations: { required: true }
-  - type: input
-    id: env
+      label: 问题描述与复现步骤
+      description: 简述你的操作、期望结果和实际表现（如有截图可直接拖入）
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
     attributes:
-      label: 环境
-      placeholder: macOS 版本 / Node 版本 / 麦田提交号
+      label: 脱敏诊断日志（推荐）
+      description: 在看板「系统」页最底部点击「复制脱敏诊断日志」直接粘贴到此处（已自动抹除密钥、Token 与本机用户名）
+      render: text
