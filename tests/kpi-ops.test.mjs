@@ -6,7 +6,7 @@ import test from 'node:test';
 import { openDatabase } from '../lib/db.mjs';
 import { computeKpiProgress, kpiPeriodWindow, readKpiConfig, writeKpiConfig } from '../lib/kpi.mjs';
 import { generateAiBriefing, readAiConfig, writeAiConfig } from '../lib/ai-briefing.mjs';
-import { detectAnomalies } from '../lib/insights.mjs';
+import { buildHourlyHeatmap, detectAnomalies } from '../lib/insights.mjs';
 import { loadMatrixBundle, loadPausedAccounts } from '../lib/matrix-query.mjs';
 import { writeTelegramConfig } from '../lib/notify.mjs';
 import { getAutostartStatus, inspectTwitterEnv, loadCalendarMonth, loadPostDetail, setAutostart } from '../lib/ops.mjs';
@@ -454,6 +454,23 @@ test('按月日历懒加载、备注编辑、流量报剔除对标、搜索时�
     assert.equal(momBundle['7d'].summary.mom.postsPct, 100);
     // 30 天上周期无数据时 pct 为 null，绝不返回 Infinity
     assert.equal(momBundle['30d'].summary.mom.impressionsPct, null);
+    // 14 天视图与环比已纳入 bundle
+    assert.equal(momBundle['14d'].range, '14d');
+    assert.equal(momBundle['14d'].summary.impressions, 10500);
+
+    // 7. 热力图相对倍率防大号淹没：百万大号 03:00 仅 0.8x，小号 20:00 冲到 3.0x -> bestLiftHour 选 20:00
+    const heat = buildHourlyHeatmap([
+      { handle: 'big', createdAt: '2026-12-01T19:00:00Z', impressions: 80000 }, // 上海 03:00 (0.8x)
+      { handle: 'big', createdAt: '2026-12-02T19:00:00Z', impressions: 80000 }, // 上海 03:00 (0.8x)
+      { handle: 'big', createdAt: '2026-12-03T12:00:00Z', impressions: 100000 }, // 上海 20:00 (1.0x)
+      { handle: 'big', createdAt: '2026-12-02T12:00:00Z', impressions: 120000 }, // 上海 20:00 (1.2x)
+      { handle: 'small', createdAt: '2026-12-01T02:00:00Z', impressions: 1000 },
+      { handle: 'small', createdAt: '2026-12-02T02:00:00Z', impressions: 1000 },
+      { handle: 'small', createdAt: '2026-12-03T12:00:00Z', impressions: 3000 }, // 上海 20:00 (3.0x)
+      { handle: 'small', createdAt: '2026-12-02T12:00:00Z', impressions: 3000 }, // 上海 20:00 (3.0x)
+    ]);
+    assert.equal(heat.bestLiftHour.hour, 20);
+    assert.equal(heat.bestLiftHour.medianLift > 1.2, true);
   } finally {
     db.close();
     fs.rmSync(dir, { recursive: true, force: true });

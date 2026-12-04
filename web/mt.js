@@ -39,10 +39,10 @@ function healthNotices(h) {
 function statusLights(O) {
   const runs = O.runs || [];
   const lastRun = runs[0] || null;
-  const runState = !lastRun ? ['warn', '采集通道 待运行', '尚未执行过采集任务']
-    : lastRun.status === 'ok' ? ['ok', '采集通道 正常', `最近完成：${when(lastRun.finished_at || lastRun.started_at)} · 入库 ${lastRun.posts_kept ?? 0} 帖`]
-      : lastRun.status === 'partial' ? ['warn', '采集通道 部分完成', `最近运行：${when(lastRun.finished_at || lastRun.started_at)}${lastRun.note ? ` · ${lastRun.note}` : ''}`]
-        : ['bad', '采集通道 异常', `最近失败：${when(lastRun.finished_at || lastRun.started_at)}${lastRun.note ? ` · ${lastRun.note}` : ''}`];
+  const runState = !lastRun ? ['warn', '采集通道', '采集通道待运行：尚未执行过采集任务']
+    : lastRun.status === 'ok' ? ['ok', '采集通道', `采集通道正常\n最近完成：${when(lastRun.finished_at || lastRun.started_at)} · 入库 ${lastRun.posts_kept ?? 0} 帖`]
+      : lastRun.status === 'partial' ? ['warn', '采集通道', `采集通道部分完成\n最近运行：${when(lastRun.finished_at || lastRun.started_at)}${lastRun.note ? `\n说明：${lastRun.note}` : ''}`]
+        : ['bad', '采集通道', `采集通道异常\n最近失败：${when(lastRun.finished_at || lastRun.started_at)}${lastRun.note ? `\n原因：${lastRun.note}` : ''}`];
 
   const myRows = (O.matrixViews?.['7d']?.rows || O.matrix || []).filter(r => r.list !== 'benchmark');
   const total = myRows.length;
@@ -59,7 +59,7 @@ function statusLights(O) {
     ? `矩阵共 ${total} 个号\n正常：${okCnt} 个${warnCnt ? `\n预警：${warnCnt} 个` : ''}${badCnt ? `\n异常/不可见：${badCnt} 个` : ''}`
     : '还没有观察中的矩阵号';
 
-  return `<span class="light ok" data-tip="本机常驻监控服务在线">守护服务 运行中</span>`
+  return `<span class="light ok" data-tip="守护服务运行中&#10;本机常驻监控服务在线">守护服务</span>`
     + `<a class="light ${runState[0]}" href="#/system" data-tip="${esc(runState[2])}">${esc(runState[1])}</a>`
     + `<a class="light ${accCls}" href="#/matrix" data-tip="${esc(accTip)}">${esc(accText)}</a>`
     + healthLight(O.health || {});

@@ -2,11 +2,15 @@
 let S = null;
 let after = () => {};
 let reportKind = 'day';
+let screenRange = '7d';
 let matrixRange = '7d';
-let slotScope = 'matrix';
+let slotScope = 'all';
 let slotLang = 'all';
 let slotMode = '24h';
+let slotMetric = 'lift';
 let slotRange = '30d';
+let fanMode = 'delta';
+let fanHidden = new Set();
 let benchOpen = false;
 let calMonth = '';
 let calSelectedDay = '';
@@ -36,16 +40,17 @@ function accountCell(handle, displayName = '') {
 }
 
 function vScreen() {
-  after = () => Editorial.drawScreen(S);
-  return Editorial.screen(S);
+  after = () => Editorial.drawScreen(S, { range: screenRange });
+  return Editorial.screen(S, { range: screenRange });
 }
 function vMatrix() {
+  const opts = { range: matrixRange, showHandle, slotScope, slotLang, slotMode, slotMetric, slotRange, fanMode, fanHidden, benchOpen };
   after = () => {
-    Editorial.drawMatrix(S, { range: matrixRange, showHandle, slotScope, slotLang, slotMode, slotRange, benchOpen });
+    Editorial.drawMatrix(S, opts);
     const fold = $('#bench-fold');
     if (fold) fold.addEventListener('toggle', () => { benchOpen = fold.open; });
   };
-  return Editorial.matrix(S, { range: matrixRange, showHandle, slotScope, slotLang, slotMode, slotRange, benchOpen });
+  return Editorial.matrix(S, opts);
 }
 function kindLabel(kind) {
   return { original: '原创', quote: '引用', self_reply: '串推' }[kind] || kind || '未获取';
@@ -1128,6 +1133,43 @@ document.addEventListener('click', async (event) => {
   if (copyBtn) {
     try { await navigator.clipboard.writeText(copyBtn.dataset.copy); toast('已复制到剪贴板'); }
     catch { toast('请手动选中复制'); }
+    return;
+  }
+  const screenRangeTab = event.target.closest('[data-screen-range]');
+  if (screenRangeTab) {
+    screenRange = screenRangeTab.dataset.screenRange;
+    Editorial.resetTrendZoom?.();
+    render();
+    return;
+  }
+  const trendZoomBtn = event.target.closest('[data-trend-zoom]');
+  if (trendZoomBtn) {
+    Editorial.zoomTrend?.(trendZoomBtn.dataset.trendZoom);
+    return;
+  }
+  const fanZoomBtn = event.target.closest('[data-fan-zoom]');
+  if (fanZoomBtn) {
+    Editorial.zoomFans?.(fanZoomBtn.dataset.fanZoom);
+    return;
+  }
+  const fanModeTab = event.target.closest('[data-fan-mode]');
+  if (fanModeTab) {
+    fanMode = fanModeTab.dataset.fanMode;
+    render();
+    return;
+  }
+  const fanToggleBtn = event.target.closest('[data-fan-toggle]');
+  if (fanToggleBtn) {
+    const h = fanToggleBtn.dataset.fanToggle;
+    if (fanHidden.has(h)) fanHidden.delete(h);
+    else fanHidden.add(h);
+    Editorial.drawMatrix(S, { range: matrixRange, showHandle, slotScope, slotLang, slotMode, slotMetric, slotRange, fanMode, fanHidden, benchOpen });
+    return;
+  }
+  const slotMetricTab = event.target.closest('[data-slot-metric]');
+  if (slotMetricTab) {
+    slotMetric = slotMetricTab.dataset.slotMetric;
+    render();
     return;
   }
   const rangeTab = event.target.closest('[data-matrix-range]');
