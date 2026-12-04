@@ -325,7 +325,8 @@ g.trend-col:hover .trend-bg{fill:rgba(79,70,229,.06)}
 .agent-prompt{margin-top:8px;padding-top:10px;border-top:1px solid var(--line)}
 .agent-prompt-bar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px}
 .agent-prompt pre{margin:10px 0 0;padding:12px 14px;border-radius:10px;background:#18181b;color:#e4e4e7;font:12px/1.65 ui-monospace,"SF Mono",Menlo,monospace;white-space:pre-wrap;word-break:break-word}
-.ops-bar{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px}
+.ops-bar{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.ops-bar .ops-note{margin-left:auto;font-size:12px;color:var(--t3)}
 /* 顶栏提醒铃铛与首次进入居中弹窗 */
 .bell-btn{position:relative;display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;border-radius:999px;border:0;background:#fff;color:var(--t2);cursor:pointer;box-shadow:inset 0 0 0 1px var(--line);transition:background .15s,color .15s;flex:none}
 .bell-btn:hover{background:rgba(0,0,0,.04);color:var(--t1)}
@@ -363,10 +364,19 @@ g.trend-col:hover .trend-bg{fill:rgba(79,70,229,.06)}
 .cfg-fold-hd{display:flex;align-items:center;flex-wrap:wrap;gap:10px;min-width:0;flex:1}
 .cfg-fold-hd h3{margin:0;font-size:15px;font-weight:600;color:var(--t1)}
 .cfg-fold-body{margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}
-.rem-tbl{width:100%;border-collapse:collapse;font-size:13px}
-.rem-tbl th,.rem-tbl td{padding:9px 8px;border-bottom:1px solid var(--line);vertical-align:middle}
+.rem-tbl{width:100%;border-collapse:collapse;table-layout:fixed;font-size:13px}
+.rem-tbl th,.rem-tbl td{padding:10px 10px;border-bottom:1px solid var(--line);vertical-align:middle;text-align:left}
 .rem-tbl tr:last-child td{border-bottom:0}
-.rem-tbl .col-sw{width:54px}.rem-tbl .col-title{width:240px;font-weight:600;white-space:normal}.rem-tbl .col-cyc{width:110px}.rem-tbl .col-aud{width:130px}.rem-tbl .col-st{width:130px}.rem-tbl .col-note{white-space:normal;color:var(--t2);font-size:12px}.rem-tbl .col-act{width:76px;text-align:right}
+.rem-tbl .col-sw{width:64px;text-align:center}
+.rem-tbl .col-title{width:24%;white-space:normal}
+.rem-tbl td.col-title{font-weight:600;color:var(--t1)}
+.rem-tbl .col-cyc{width:112px}
+.rem-tbl .col-aud{width:136px}
+.rem-tbl .col-st{width:168px}
+.rem-tbl .col-note{white-space:normal}
+.rem-tbl td.col-note{color:var(--t2);font-size:12.5px}
+.rem-tbl .col-act{width:78px;text-align:right}
+.rem-st-wrap{display:inline-flex;align-items:center;gap:6px;flex-wrap:nowrap}
 .mom{display:inline-flex;align-items:center;gap:2px;font-size:11.5px;font-weight:600;padding:1px 6px;border-radius:999px;font-variant-numeric:tabular-nums;white-space:nowrap}
 .mom.up{background:var(--good-bg);color:var(--good)}
 .mom.down{background:var(--crit-bg);color:var(--crit)}

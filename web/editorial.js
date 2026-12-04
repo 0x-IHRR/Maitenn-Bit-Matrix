@@ -43,7 +43,8 @@
     return viralChips({ absolute: row.viralAbsolute, relative: row.viralRelative });
   }
   function groupPill(group, list = 'matrix') {
-    const label = group || '未分组';
+    const raw = String(group || '').trim();
+    const label = list === 'benchmark' ? ((!raw || raw === '参考' || raw === '对标参考') ? '对标' : raw) : (raw || '未分组');
     let cls = 'grp-other';
     if (list === 'benchmark' || String(label).includes('对标')) cls = 'grp-bench';
     else if (String(label).includes('短剧')) cls = 'grp-drama';

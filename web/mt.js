@@ -91,7 +91,7 @@ function topbar(O, on) {
     ['#/matrix', '矩阵', 'matrix'],
     ['#/traffic', '复盘', 'traffic'],
     ['#/calendar', '日历', 'calendar'],
-    ['#/watchlist', '名单', 'watchlist'],
+    ['#/watchlist', '账号', 'watchlist'],
     ['#/system', '系统', 'system'],
   ];
   const unread = O.reminders?.unreadCount || 0;

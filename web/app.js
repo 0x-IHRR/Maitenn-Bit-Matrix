@@ -302,7 +302,7 @@ function vTraffic() {
   const medianHead = report.kind === 'day' ? '' : '<th class="n">浏览中位数</th>';
   const medianNote = report.kind !== 'day' && report.median != null ? `<p class="fine">每帖浏览中位数 ${Number(report.median).toLocaleString('zh-CN')}</p>` : '';
   return `<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin:4px 0 14px">
-      <div style="display:flex;align-items:center;flex-wrap:wrap;gap:10px">${tabs}<span class="mpill">${esc(report.label)}</span><span class="fine" style="margin:0">仅矩阵账号</span></div>
+      <div style="display:flex;align-items:center;flex-wrap:wrap;gap:10px">${tabs}<span class="mpill">${esc(report.label)}</span></div>
       <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">${idToggle}${copyBtn}${button}</div>
     </div>
     <div class="grid g4">${tile('活跃 / 失效', `${fmt(report.accountsOnline)} / ${fmt(report.accountsDead)}`, `<span class="mpill">共 ${rows.length} 个矩阵号</span>`, 'accent-blue')}${tile(`${reportName(report.kind)}发帖`, fmt(report.posts), postSub, 'accent-indigo')}${tile(`${reportName(report.kind)}浏览`, metricText(report.impressions), impSub, 'accent-amber')}${fourthCard}</div>
@@ -408,16 +408,16 @@ function vWatchlist() {
     const fold = $('#removed-fold');
     if (fold) fold.addEventListener('toggle', () => { removedOpen = fold.open; });
   };
-  const headerNote = `${active} 个监控中${pausedCount ? ` · ${pausedCount} 个暂搁/归档` : ''}${removedRows.length ? ` · ${removedRows.length} 个已移出（已折叠）` : ''} · 矩阵账号在上，点击备注可直接编辑`;
-  return `${sec('观察名单', headerNote)}
-    <div class="panel"><div class="tw"><table><thead><tr><th>账号</th><th>名单</th><th>分组</th><th>名称</th><th>启用</th><th>备注</th><th>状态</th><th>阶段</th><th style="text-align:right">操作</th></tr></thead><tbody>${body}</tbody></table></div></div>
+  const headerNote = `${active} 个监控`;
+  return `${sec('账号', headerNote)}
+    <div class="panel"><div class="tw"><table><thead><tr><th>账号</th><th>类型</th><th>分组</th><th>名称</th><th>启用</th><th>备注</th><th>状态</th><th>阶段</th><th style="text-align:right">操作</th></tr></thead><tbody>${body}</tbody></table></div></div>
     ${removedFold}
     ${sec('添加账号', '添加后自动后台检测状态')}
     <div class="panel">
       <div class="grid2">
         <div><label class="lab" for="wl-handle">账号</label><input class="inp" id="wl-handle" placeholder="输入 X 用户名"></div>
-        <div><label class="lab" for="wl-list">名单</label><select class="inp" id="wl-list"><option value="matrix">矩阵账号</option><option value="benchmark">参考对标</option></select></div>
-        <div><label class="lab" for="wl-group">分组</label><input class="inp" id="wl-group" placeholder="如：短剧 / 真人 / 对标参考"></div>
+        <div><label class="lab" for="wl-list">类型</label><select class="inp" id="wl-list"><option value="matrix">矩阵账号</option><option value="benchmark">对标账号</option></select></div>
+        <div><label class="lab" for="wl-group">分组</label><input class="inp" id="wl-group" placeholder="如：短剧 / 真人 / 对标"></div>
         <div><label class="lab" for="wl-name">名称</label><input class="inp" id="wl-name" placeholder="中文备注名（留空将自动回填）"></div>
         <div><label class="lab" for="wl-note">备注</label><input class="inp" id="wl-note" placeholder="人设或用途说明"></div>
       </div>
@@ -744,7 +744,7 @@ function vSystem() {
       <td class="col-title">${esc(r.title)}</td>
       <td class="col-cyc"><span class="b-tag win">${esc(r.scheduleText)}</span></td>
       <td class="col-aud">${r.audience ? `<span class="b-tag">${esc(r.audience)}</span>` : '<span style="color:var(--t3)">–</span>'}</td>
-      <td class="col-st">${r.completed ? '<span class="st-chip published"><i>✓</i>本周期已读</span>' : (r.due ? '<span class="st-chip awaiting_user"><i>!</i>今日待办</span>' : '<span style="color:var(--t3);font-size:12px">未到期</span>')}${r.notifyTelegram ? ' <span class="b-tag time">TG</span>' : ''}</td>
+      <td class="col-st"><div class="rem-st-wrap">${r.completed ? '<span class="st-chip published"><i>✓</i>本周期已读</span>' : (r.due ? '<span class="st-chip awaiting_user"><i>!</i>今日待办</span>' : '<span class="st-chip idle"><i>○</i>未到期</span>')}${r.notifyTelegram ? '<span class="b-tag time">TG</span>' : ''}</div></td>
       <td class="col-note">${r.note ? esc(r.note) : '<span style="color:var(--t3)">–</span>'}</td>
       <td class="col-act"><button class="btn" type="button" data-rem-del="${esc(r.id)}" style="padding:4px 10px;font-size:12px">删除</button></td>
     </tr>`).join('')}</tbody>
@@ -790,19 +790,19 @@ function vSystem() {
   return `${healthNotices(S.health || {})}
     <div class="grid g4" style="margin-top:4px">${tile('守护服务', '运行中', '本机常驻监控', 'accent-green')}${tile('Twitter CLI', esc(cliTileVal), esc(cliTileSub), 'accent-blue')}${tile('今日采集调用', quotaVal, quotaSub, 'accent-indigo')}${tile('Telegram 通知', tg.enabled ? '已启用' : '未启用', tg.hasToken ? '已保存 Token' : '尚未配置', 'accent-amber')}</div>
 
-    ${sec('主动采集与开机后台运行', '支持立即触发只读采集、自定义每日自动抓数时段，并可开关 macOS 无终端开机自启')}
+    ${sec('主动采集与开机后台运行', '')}
     <div class="panel">
       <div class="ops-bar">
         <button class="btn pri" type="button" data-ops-sync="matrix" ${ops.running ? 'disabled' : ''}>立即采集矩阵账号</button>
         <button class="btn" type="button" data-ops-sync="benchmark" ${ops.running ? 'disabled' : ''}>立即采集参考对标</button>
         <button class="btn" type="button" data-ops-sync="search" ${ops.running ? 'disabled' : ''}>立即做搜索体检</button>
         <button class="btn" type="button" id="ops-env-check">试运行 / 重新体检环境</button>
+        <div class="ops-note">${opsNote}</div>
       </div>
-      <div>${opsNote}</div>
       <div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px">
         <label class="swrow" style="margin:0">
           <input class="switch" type="checkbox" id="toggle-autostart" ${autostart.enabled ? 'checked' : ''} ${autostart.supported ? '' : 'disabled'}>
-          <span><b>后台无终端运行与开机自启</b>（${autostart.supported ? (autostart.enabled ? '已开启 · 关闭终端窗口也能持续运行' : '未开启 · 建议开启以脱离终端窗口') : '当前仅支持 macOS launchd'}）</span>
+          <span><b>开机自启</b><span style="color:var(--t3);margin-left:8px;font-size:12.5px">${autostart.supported ? '关闭终端窗口也能持续运行' : '当前仅支持 macOS'}</span></span>
         </label>
       </div>
       <details class="cfg-fold" ${foldAttr('sync-sched')} style="margin:12px 0 0;padding:12px 0 0;border-top:1px solid var(--line)">
@@ -823,7 +823,7 @@ function vSystem() {
       </details>
     </div>
 
-    ${sec('定时工作提醒', '到期当天首次进入页面自动弹窗，点「已读」即可，右上角铃铛随时可查')}
+    ${sec('定时工作提醒', '')}
     <div class="panel">
       ${remTable}
       <details class="cfg-fold" ${foldAttr('rem-add')} style="margin:10px 0 0;padding:10px 0 0;border-top:1px solid var(--line)">
