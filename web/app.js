@@ -25,6 +25,10 @@ let showHandle = (() => {
   try { return localStorage.getItem('xm_show_handle') === '1'; }
   catch { return false; }
 })();
+let showNote = (() => {
+  try { return localStorage.getItem('xm_show_note') === '1'; }
+  catch { return false; }
+})();
 const tile = (lab, val, sub = '', cls = '') => `<div class="panel tile ${cls}"><div class="lab">${lab}</div><div class="val">${val}</div>${sub ? `<div class="dl">${sub}</div>` : ''}</div>`;
 const sec = (title, note = '') => `<div class="sec"><h2>${title}</h2><span class="note">${note}</span></div>`;
 
@@ -44,7 +48,7 @@ function vScreen() {
   return Editorial.screen(S, { range: screenRange });
 }
 function vMatrix() {
-  const opts = { range: matrixRange, showHandle, slotScope, slotLang, slotMode, slotMetric, slotRange, fanMode, fanHidden, benchOpen };
+  const opts = { range: matrixRange, showHandle, showNote, slotScope, slotLang, slotMode, slotMetric, slotRange, fanMode: 'delta', fanHidden, benchOpen };
   after = () => {
     Editorial.drawMatrix(S, opts);
     const fold = $('#bench-fold');
@@ -251,7 +255,7 @@ function vWatchlist() {
         <div><label class="lab" for="wl-name">名称</label><input class="inp" id="wl-name" placeholder="中文备注名（留空将自动回填）"></div>
         <div><label class="lab" for="wl-note">备注</label><input class="inp" id="wl-note" placeholder="人设或用途说明"></div>
       </div>
-      <div class="btns"><button class="btn pri" type="button" id="wl-add">添加</button></div>
+      <div class="btns" style="justify-content:center;margin-top:18px"><button class="btn pri" type="button" id="wl-add" style="padding:8px 34px">添加</button></div>
     </div>`;
 }
 async function postJson(endpoint, payload) {
@@ -1163,7 +1167,7 @@ document.addEventListener('click', async (event) => {
     const h = fanToggleBtn.dataset.fanToggle;
     if (fanHidden.has(h)) fanHidden.delete(h);
     else fanHidden.add(h);
-    Editorial.drawMatrix(S, { range: matrixRange, showHandle, slotScope, slotLang, slotMode, slotMetric, slotRange, fanMode, fanHidden, benchOpen });
+    Editorial.drawMatrix(S, { range: matrixRange, showHandle, showNote, slotScope, slotLang, slotMode, slotMetric, slotRange, fanMode: 'delta', fanHidden, benchOpen });
     return;
   }
   const slotMetricTab = event.target.closest('[data-slot-metric]');
@@ -1265,6 +1269,12 @@ document.addEventListener('change', async (event) => {
     render();
     return;
   }
+  if (input.id === 'toggle-note-col') {
+    showNote = input.checked;
+    try { localStorage.setItem('xm_show_note', showNote ? '1' : '0'); } catch { /* 忽略隐私模式限制 */ }
+    render();
+    return;
+  }
   if (input.id === 'toggle-autostart') {
     input.disabled = true;
     try {
@@ -1342,8 +1352,14 @@ function showAnomPop(chipEl) {
   const cluesHtml = Array.isArray(clues) && clues.length
     ? `<div class="ap-clues"><div class="ap-clues-hd">可能诱因线索（数据排查，仅供参考）</div><ul>${clues.map(c => `<li>${esc(c)}</li>`).join('')}</ul></div>`
     : '';
+  const fmtLine = (line) => {
+    const s = String(line || '');
+    const idx = s.indexOf('：');
+    if (idx > 0 && idx <= 20) return `<b>${esc(s.slice(0, idx + 1))}</b>${esc(s.slice(idx + 1))}`;
+    return esc(s);
+  };
   anomPopEl.className = level;
-  anomPopEl.innerHTML = `<div class="ap-hd"><b>${esc(title)}</b><span>${esc(badge)}</span></div><ul>${lines.map(line => `<li>${esc(line)}</li>`).join('')}</ul>${cluesHtml}`;
+  anomPopEl.innerHTML = `<div class="ap-hd"><b>${esc(title)}</b><span>${esc(badge)}</span></div><ul>${lines.map(line => `<li>${fmtLine(line)}</li>`).join('')}</ul>${cluesHtml}`;
   anomPopEl.style.left = '-9999px';
   anomPopEl.style.top = '-9999px';
   anomPopEl.classList.add('show');
