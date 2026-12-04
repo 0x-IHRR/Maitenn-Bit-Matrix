@@ -8,9 +8,11 @@ let slotLang = 'all';
 let slotMode = '24h';
 let slotRange = '30d';
 let benchOpen = false;
-let calScope = 'matrix';
+let calMonth = '';
 let calSelectedDay = '';
+let calCache = new Map();
 let postCache = new Map();
+let openFolds = new Set();
 let envAutoChecked = false;
 let bellOpen = false;
 let modalDismissed = false;
@@ -135,12 +137,11 @@ function compareText(report) {
 }
 function vTraffic() {
   const report = S.reports?.[reportKind];
-  const tabs = `<div class="ctabs"><button class="ct ${reportKind === 'day' ? 'on' : ''}" type="button" data-report="day">日</button><button class="ct ${reportKind === 'week' ? 'on' : ''}" type="button" data-report="week">周</button><button class="ct ${reportKind === 'month' ? 'on' : ''}" type="button" data-report="month">月</button></div>`;
-  const button = `<div class="btns"><button class="btn pri" id="report-build" type="button">生成</button></div>`;
+  const tabs = `<div class="ctabs" style="margin:0"><button class="ct ${reportKind === 'day' ? 'on' : ''}" type="button" data-report="day">日报</button><button class="ct ${reportKind === 'week' ? 'on' : ''}" type="button" data-report="week">周报</button><button class="ct ${reportKind === 'month' ? 'on' : ''}" type="button" data-report="month">月报</button></div>`;
+  const button = `<button class="btn pri" id="report-build" type="button" title="按当前数据库最新采集快照立即重算日/周/月报">重新统计</button>`;
   if (!report) {
-    return `<div class="h1">流量</div>
-      ${sec('复盘', '日 / 周 / 月')}
-      <div class="panel">${tabs}${button}<div class="site-off empty" style="height:24vh">还没有复盘。</div></div>`;
+    return `${sec('自有矩阵复盘', '日 / 周 / 月 · 仅统计自有矩阵号')}
+      <div class="panel"><div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px">${tabs}${button}</div><div class="site-off empty" style="height:24vh">还没有复盘。</div></div>`;
   }
   const rows = report.rows || [];
   const idToggle = `<label class="swrow" style="gap:6px;margin:0"><input class="switch" type="checkbox" id="toggle-handle-id" ${showHandle ? 'checked' : ''}><span>显示账号 ID</span></label>`;
@@ -161,10 +162,13 @@ function vTraffic() {
   }).join('') || '<tr><td colspan="9"><div class="empty" style="height:16vh">这个周期没有在观察的号。</div></td></tr>';
   const medianHead = report.kind === 'day' ? '' : '<th class="n">浏览中位数</th>';
   const medianNote = report.kind !== 'day' && report.median != null ? `<p class="fine">每帖浏览中位数 ${Number(report.median).toLocaleString('zh-CN')}。</p>` : '';
-  return `<div class="h1">${reportName(report.kind)}</div><p class="lead">${esc(report.label)}</p>
+  return `<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin:4px 0 14px">
+      <div style="display:flex;align-items:center;flex-wrap:wrap;gap:12px">${tabs}<span class="fine" style="margin:0">${esc(report.label)} · 仅统计自有矩阵号</span></div>
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">${idToggle}${button}</div>
+    </div>
     <div class="grid g4">${tile('在线 / 失效', `${fmt(report.accountsOnline)} / ${fmt(report.accountsDead)}`, '', 'accent-blue')}${tile('发帖', fmt(report.posts), `原创 ${fmt(report.kinds.original)} · 引用 ${fmt(report.kinds.quote)} · 串推 ${fmt(report.kinds.self_reply)}`, 'accent-indigo')}${tile('浏览', metricText(report.impressions), compareText(report), 'accent-amber')}${tile('涨粉', growthText(report.growth), `粉丝 ${metricText(report.followers)}`, 'accent-green')}</div>
-    ${sec(reportName(report.kind), viralChips({ absolute: report.viralAbsolute, relative: report.viralRelative }))}
-    <div class="panel"><div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:10px">${tabs}${idToggle}</div>${button}
+    ${sec(`${reportName(report.kind)}明细`, viralChips({ absolute: report.viralAbsolute, relative: report.viralRelative }))}
+    <div class="panel">
       <div class="tw"><table><thead><tr><th>账号</th><th>分组</th><th class="n">粉丝</th><th class="n">涨粉</th><th class="n">原创/引用/串推</th><th class="n">浏览</th><th class="n">互动率</th><th>最高曝光帖</th><th>爆款</th>${medianHead}</tr></thead><tbody>${body}</tbody></table></div>
       ${medianNote}
     </div>`;
@@ -198,35 +202,41 @@ function watchChip(row) {
   return `<span class="st-chip ${cls}"><i>${mark}</i>${label}</span>`;
 }
 function vWatchlist() {
-  const rows = S.watchlist || [];
+  const rows = (S.watchlist || []).slice().sort((a, b) => {
+    const la = a.list === 'benchmark' ? 1 : 0;
+    const lb = b.list === 'benchmark' ? 1 : 0;
+    if (la !== lb) return la - lb;
+    return String(a.handle || '').localeCompare(String(b.handle || ''));
+  });
   const active = rows.filter(row => row.enabled && row.status !== 'removed').length;
   const pausedCount = rows.filter(row => row.status === 'paused' || row.status === 'archived').length;
   const body = rows.map(row => {
     const isOff = row.status === 'paused' || row.status === 'archived';
     const curLife = row.status === 'warming' ? 'warming' : (row.status === 'paused' ? 'paused' : (row.status === 'archived' ? 'archived' : 'active'));
     const canRetry = row.status !== 'removed' && row.status !== 'checking' && row.status !== 'ok' && row.status !== 'warming' && !isOff;
-    const lifeSelect = row.status === 'removed' ? '' : `<select class="inp" style="width:auto;padding:5px 10px;font-size:12.5px;border-radius:999px" data-lifecycle="${esc(row.handle)}" aria-label="账号阶段">
+    const lifeSelect = row.status === 'removed' ? '–' : `<select class="inp" style="width:auto;min-width:92px;padding:5px 10px;font-size:12.5px;border-radius:999px" data-lifecycle="${esc(row.handle)}" aria-label="账号阶段">
       <option value="active" ${curLife === 'active' ? 'selected' : ''}>运营中</option>
       <option value="warming" ${curLife === 'warming' ? 'selected' : ''}>养号中</option>
       <option value="paused" ${curLife === 'paused' ? 'selected' : ''}>暂搁</option>
       <option value="archived" ${curLife === 'archived' ? 'selected' : ''}>已归档</option>
     </select>`;
-    const actions = row.status === 'removed' ? '' : `<div class="btns" style="justify-content:flex-end;gap:6px">${canRetry ? `<button class="btn" type="button" data-probe="${esc(row.handle)}">${row.status === 'pending' ? '检测' : '重试'}</button>` : ''}${lifeSelect}<button class="btn" type="button" data-remove="${esc(row.handle)}">移出</button></div>`;
+    const actions = row.status === 'removed' ? '' : `<div class="btns" style="justify-content:flex-end;gap:8px;margin-top:0">${canRetry ? `<button class="btn" type="button" data-probe="${esc(row.handle)}">${row.status === 'pending' ? '检测' : '重试'}</button>` : ''}<button class="btn" type="button" data-remove="${esc(row.handle)}">移出</button></div>`;
+    const noteCell = `<button class="note-btn ${row.note ? '' : 'empty-note'}" type="button" data-edit-note="${esc(row.handle)}" data-cur-note="${esc(row.note || '')}" title="点击编辑备注">${row.note ? esc(row.note) : '+ 添加备注'}</button>`;
     return `<tr>
       <td><a href="#/posts/${encodeURIComponent(row.handle)}"><b>${esc(row.display_name || `@${row.handle}`)}</b></a><div class="fine">@${esc(row.handle)}</div></td>
       <td>${row.list === 'benchmark' ? '<span class="grp-pill grp-bench">对标</span>' : '<span class="grp-pill grp-drama">矩阵</span>'}</td>
       <td>${Editorial.groupPill(row.group, row.list)}</td>
       <td>${esc(row.display_name) || '–'}</td>
-      <td><label class="swrow"><input class="switch" type="checkbox" data-enable="${esc(row.handle)}" ${row.enabled ? 'checked' : ''} ${row.status === 'removed' ? 'disabled' : ''}><span>${row.enabled ? (row.status === 'warming' ? '养号中' : '启用') : (row.status === 'archived' ? '已归档' : (row.status === 'paused' ? '已暂搁' : '停用'))}</span></label></td>
-      <td>${esc(row.note) || '–'}</td>
+      <td><label class="swrow" style="margin:0"><input class="switch" type="checkbox" data-enable="${esc(row.handle)}" ${row.enabled ? 'checked' : ''} ${row.status === 'removed' ? 'disabled' : ''}><span>${row.enabled ? (row.status === 'warming' ? '养号中' : '启用') : (row.status === 'archived' ? '已归档' : (row.status === 'paused' ? '已暂搁' : '停用'))}</span></label></td>
+      <td>${noteCell}</td>
       <td>${watchChip(row)}</td>
-      <td>${actions}</td>
+      <td style="padding-right:16px">${lifeSelect}</td>
+      <td style="text-align:right">${actions}</td>
     </tr>`;
-  }).join('') || '<tr><td colspan="8"><div class="site-off empty" style="height:24vh">还没有观察账号。</div></td></tr>';
-  return `<div class="h1">名单</div>
-    ${sec('观察名单', `${active} 个监控中${pausedCount ? ` · ${pausedCount} 个暂搁/归档` : ''}`)}
-    <div class="panel"><div class="tw"><table><thead><tr><th>账号</th><th>名单</th><th>分组</th><th>名称</th><th>启用</th><th>备注</th><th>状态</th><th></th></tr></thead><tbody>${body}</tbody></table></div></div>
-    ${sec('添加', '添加后自动后台检测状态')}
+  }).join('') || '<tr><td colspan="9"><div class="site-off empty" style="height:24vh">还没有观察账号。</div></td></tr>';
+  return `${sec('观察名单', `${active} 个监控中${pausedCount ? ` · ${pausedCount} 个暂搁/归档` : ''} · 自有矩阵在上，点击备注可直接编辑`)}
+    <div class="panel"><div class="tw"><table><thead><tr><th>账号</th><th>名单</th><th>分组</th><th>名称</th><th>启用</th><th>备注</th><th>状态</th><th>阶段</th><th style="text-align:right">操作</th></tr></thead><tbody>${body}</tbody></table></div></div>
+    ${sec('添加账号', '添加后自动后台检测状态')}
     <div class="panel">
       <div class="grid2">
         <div><label class="lab" for="wl-handle">账号</label><input class="inp" id="wl-handle" placeholder="输入 X 用户名"></div>
@@ -252,45 +262,90 @@ function shanghaiYmd(input = new Date()) {
   const pick = (t) => parts.find(i => i.type === t).value;
   return `${pick('year')}-${pick('month')}-${pick('day')}`;
 }
+function shiftMonth(ym, delta) {
+  const [y, m] = ym.split('-').map(Number);
+  const d = new Date(Date.UTC(y, m - 1 + delta, 1));
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+}
 function vCalendar() {
-  const all = S.posts || [];
-  const list = calScope === 'all' ? all : all.filter(p => p.list !== 'benchmark');
   const today = shanghaiYmd(new Date());
-  const anchor = Date.parse(`${today}T12:00:00+08:00`);
+  const curMonth = today.slice(0, 7);
+  if (!calMonth) calMonth = curMonth;
+  const cached = calCache.get(calMonth);
+  if (!cached) {
+    const reqMonth = calMonth;
+    after = () => {
+      api(`/api/calendar?month=${encodeURIComponent(reqMonth)}`).then(body => {
+        calCache.set(reqMonth, body.posts || []);
+        if ((location.hash || '').startsWith('#/calendar') && calMonth === reqMonth) render();
+      }).catch(err => {
+        calCache.set(reqMonth, { error: err.message });
+        if ((location.hash || '').startsWith('#/calendar') && calMonth === reqMonth) render();
+      });
+    };
+  }
+  const [year, month] = calMonth.split('-').map(Number);
+  const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const monthStartYmd = `${calMonth}-01`;
+  const monthEndYmd = `${calMonth}-${String(daysInMonth).padStart(2, '0')}`;
+  const monthOpts = Array.from({ length: 12 }, (_, i) => {
+    const ym = `${year}-${String(i + 1).padStart(2, '0')}`;
+    return `<option value="${ym}" ${ym === calMonth ? 'selected' : ''}>${year} 年 ${i + 1} 月</option>`;
+  }).join('');
+  const navBar = `<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin:4px 0 12px">
+    <div class="cal-nav">
+      <button class="btn" type="button" id="cal-prev">‹ 上月</button>
+      <select class="inp" id="cal-month-pick" aria-label="选择月份">${monthOpts}</select>
+      <button class="btn" type="button" id="cal-next">下月 ›</button>
+      ${calMonth !== curMonth ? '<button class="btn" type="button" id="cal-today">回到本月</button>' : ''}
+    </div>
+    <span class="fine" style="margin:0">仅统计自有矩阵号 · 红点代表爆款帖 · 点击日期看当天推文</span>
+  </div>`;
+
+  if (!cached) {
+    return `${navBar}<div class="panel"><div class="empty" style="height:36vh">正在加载 ${year} 年 ${month} 月发帖记录…</div></div>`;
+  }
+  if (cached.error) {
+    return `${navBar}<div class="panel"><div class="empty" style="height:24vh">${esc(cached.error)}</div></div>`;
+  }
+
   const byDay = new Map();
-  for (const post of list) {
+  for (const post of cached) {
     if (!post.createdAt) continue;
     const key = shanghaiYmd(post.createdAt);
     const arr = byDay.get(key) || [];
     arr.push(post);
     byDay.set(key, arr);
   }
-  // 过去 30 天起止，补齐首周一与末周日成标准 7 列月历
-  const startDate = new Date(anchor - 29 * 864e5);
-  const startDow = (new Date(`${shanghaiYmd(startDate)}T12:00:00+08:00`).getUTCDay() + 6) % 7; // 周一=0
-  const endDow = (new Date(`${today}T12:00:00+08:00`).getUTCDay() + 6) % 7;
-  const gridStartMs = anchor - (29 + startDow) * 864e5;
-  const gridEndMs = anchor + (6 - endDow) * 864e5;
-  const minWindow = shanghaiYmd(startDate);
-  if (!calSelectedDay || calSelectedDay < minWindow || calSelectedDay > today) {
-    calSelectedDay = byDay.has(today) ? today : ([...byDay.keys()].sort().pop() || today);
+  const startMs = Date.parse(`${monthStartYmd}T12:00:00+08:00`);
+  const endMs = Date.parse(`${monthEndYmd}T12:00:00+08:00`);
+  const startDow = (new Date(startMs).getUTCDay() + 6) % 7; // 周一=0
+  const endDow = (new Date(endMs).getUTCDay() + 6) % 7;
+  const gridStartMs = startMs - startDow * 864e5;
+  const gridEndMs = endMs + (6 - endDow) * 864e5;
+
+  if (!calSelectedDay || calSelectedDay < monthStartYmd || calSelectedDay > monthEndYmd) {
+    if (calMonth === curMonth && byDay.has(today)) calSelectedDay = today;
+    else calSelectedDay = [...byDay.keys()].sort().pop() || (calMonth === curMonth ? today : monthStartYmd);
   }
+
   const cells = [];
   for (let ms = gridStartMs; ms <= gridEndMs; ms += 864e5) {
     const ymd = shanghaiYmd(new Date(ms));
-    const inRange = ymd >= minWindow && ymd <= today;
-    const dayPosts = inRange ? (byDay.get(ymd) || []) : [];
+    const inMonth = ymd >= monthStartYmd && ymd <= monthEndYmd;
+    const dayPosts = inMonth ? (byDay.get(ymd) || []) : [];
     const imp = dayPosts.reduce((s, p) => s + (p.impressions || 0), 0);
-    const hasViral = dayPosts.some(p => p.viral?.absolute || p.viral?.relative);
     const isToday = ymd === today;
     const isSel = ymd === calSelectedDay;
     const dots = dayPosts.slice(0, 6).map(p => `<i class="${p.viral?.absolute || p.viral?.relative ? 'viral' : ''}"></i>`).join('');
-    cells.push(`<div class="cal-x-cell ${inRange ? '' : 'out'} ${isSel ? 'on' : ''}" ${inRange ? `data-cal-day="${ymd}"` : ''}>
-      <div class="cal-x-day"><span>${Number(ymd.slice(5, 7))}/${Number(ymd.slice(8, 10))}</span>${isToday ? '<span class="today-b">今天</span>' : ''}</div>
-      ${dayPosts.length ? `<div class="cal-x-stat">${dayPosts.length} 帖</div><div class="cal-x-sub">曝光 ${esc(imp >= 10000 ? `${(imp / 10000).toFixed(1)}万` : imp.toLocaleString('zh-CN'))}</div><div class="cal-x-dots">${dots}</div>` : (inRange ? '<div class="cal-x-sub" style="color:var(--t3);margin-top:4px">无发帖</div>' : '')}
+    cells.push(`<div class="cal-x-cell ${inMonth ? '' : 'out'} ${isSel ? 'on' : ''}" ${inMonth ? `data-cal-day="${ymd}"` : ''}>
+      <div class="cal-x-day"><span>${inMonth ? Number(ymd.slice(8, 10)) : `${Number(ymd.slice(5, 7))}/${Number(ymd.slice(8, 10))}`}</span>${isToday ? '<span class="today-b">今天</span>' : ''}</div>
+      ${dayPosts.length ? `<div class="cal-x-stat">${dayPosts.length} 帖</div><div class="cal-x-sub">曝光 ${esc(imp >= 10000 ? `${(imp / 10000).toFixed(1)}万` : imp.toLocaleString('zh-CN'))}</div><div class="cal-x-dots">${dots}</div>` : (inMonth ? '<div class="cal-x-sub" style="color:var(--t3);margin-top:4px">无发帖</div>' : '')}
     </div>`);
   }
-  const activeDays = [...byDay.keys()].filter(k => k >= minWindow && k <= today).length;
+  const activeDays = byDay.size;
+  const monthPosts = cached.length;
+  const monthImp = cached.reduce((s, p) => s + (p.impressions || 0), 0);
   const selPosts = (byDay.get(calSelectedDay) || []).sort((a, b) => (b.impressions || 0) - (a.impressions || 0));
   const selRows = selPosts.map(post => {
     const href = safeUrl(post.url);
@@ -306,9 +361,8 @@ function vCalendar() {
       <td>${post.createdAt ? when(post.createdAt) : '未获取'}</td>
     </tr>`;
   }).join('') || '<tr><td colspan="9"><div class="empty" style="height:12vh">这一天没有发帖记录</div></td></tr>';
-  const scopeTabs = `<div class="ctabs" style="margin:0">${[['matrix', '自有矩阵'], ['all', '全部账号']].map(([k, t]) => `<button class="ct ${calScope === k ? 'on' : ''}" type="button" data-cal-scope="${k}">${t}</button>`).join('')}</div>`;
-  return `<div class="h1-row"><div class="h1">日历</div>${scopeTabs}</div>
-    ${sec('过去 30 天发帖打卡', `活跃 ${activeDays}/30 天 · 红点代表爆款帖 · 点击日期看当天推文`)}
+  return `${navBar}
+    ${sec(`${year} 年 ${month} 月自有矩阵打卡`, `活跃 ${activeDays}/${daysInMonth} 天 · 累计 ${monthPosts} 帖 · 曝光 ${metricText(monthImp)}`)}
     <div class="panel" style="padding:0;overflow:hidden">
       <div class="cal-x-hd">${['周一', '周二', '周三', '周四', '周五', '周六', '周日'].map(d => `<div>${d}</div>`).join('')}</div>
       <div class="cal-x-grid">${cells.join('')}</div>
@@ -328,10 +382,10 @@ function vPostDetail(postId) {
         if (location.hash.startsWith(`#/post/${encodeURIComponent(postId)}`)) render();
       });
     };
-    return `<div class="h1">单帖档案</div><div class="panel"><div class="empty" style="height:36vh">正在加载单帖走势…</div></div>`;
+    return `<div class="panel" style="margin-top:10px"><div class="empty" style="height:36vh">正在加载单帖走势…</div></div>`;
   }
   if (cached.error) {
-    return `<div class="h1">单帖档案</div><div style="margin-bottom:12px"><a href="#/screen">← 返回大屏</a></div><div class="panel"><div class="empty" style="height:24vh">${esc(cached.error)}</div></div>`;
+    return `<div style="margin:8px 0 12px"><a href="#/matrix">← 返回矩阵</a></div><div class="panel"><div class="empty" style="height:24vh">${esc(cached.error)}</div></div>`;
   }
   const p = cached;
   const href = safeUrl(p.url);
@@ -344,7 +398,17 @@ function vPostDetail(postId) {
     p.hasExternalLink ? '<span class="b-tag ai">含外部链接</span>' : '',
     viralChips(p.viral),
   ].filter(Boolean).join('');
-  const cards = `<div class="grid g4">${tile('当前浏览', metricText(p.impressions), ratioNote, 'accent-amber')}${tile('互动率', p.engagementRate == null ? '未获取' : `${esc(p.engagementRate)}%`, p.bookmarkPermille == null ? '' : `藏 ${Number(p.bookmarkPermille).toFixed(2)}‰`, 'accent-green')}${tile('赞 / 转 / 评 / 藏', `${metricText(p.likes)} / ${metricText(p.reposts)} / ${metricText(p.replies)} / ${metricText(p.bookmarks)}`, p.deepShare == null ? '' : `深互动 ${p.deepShare}%`, 'accent-indigo')}${tile('发布时间', p.createdAt ? when(p.createdAt) : '未获取', `采样 ${p.snapshots?.length || 0} 次`, 'accent-blue')}</div>`;
+  const interactCard = `<div class="panel tile accent-indigo">
+    <div class="lab">赞 / 转 / 评 / 藏</div>
+    <div class="mini-4">
+      <span>赞<b>${metricText(p.likes)}</b></span>
+      <span>转<b>${metricText(p.reposts)}</b></span>
+      <span>评<b>${metricText(p.replies)}</b></span>
+      <span>藏<b>${metricText(p.bookmarks)}</b></span>
+    </div>
+    ${p.deepShare == null ? '' : `<div class="dl">深互动 ${p.deepShare}%</div>`}
+  </div>`;
+  const cards = `<div class="grid g4">${tile('当前浏览', metricText(p.impressions), ratioNote, 'accent-amber')}${tile('互动率', p.engagementRate == null ? '未获取' : `${esc(p.engagementRate)}%`, p.bookmarkPermille == null ? '' : `藏 ${Number(p.bookmarkPermille).toFixed(2)}‰`, 'accent-green')}${interactCard}${tile('发布时间', p.createdAt ? when(p.createdAt) : '未获取', `采样 ${p.snapshots?.length || 0} 次`, 'accent-blue')}</div>`;
   const mixPanel = renderMixPanel(p, [p]);
   const snapRows = (p.snapshots || []).slice().reverse().map(s => `<tr>
     <td>${when(s.at)}</td>
@@ -356,14 +420,14 @@ function vPostDetail(postId) {
     <td class="n">${metricCell(s.bookmarks)}</td>
   </tr>`).join('') || '<tr><td colspan="7"><div class="empty" style="height:10vh">暂无采样记录</div></td></tr>';
   after = () => Editorial.drawPostCurve(p.snapshots || [], p.peerMedian);
-  return `<div class="h1-row"><div class="h1">${esc(p.displayName)} · 单帖档案</div>${href ? `<a class="btn pri" href="${href}" target="_blank" rel="noopener noreferrer">去 X 查看原帖 ↗</a>` : ''}</div>
-    <div style="display:flex;align-items:center;gap:14px;margin-bottom:12px"><a href="#/posts/${encodeURIComponent(p.handle)}">← 返回 ${esc(p.displayName)}</a><a href="#/screen" style="color:var(--t2)">返回大屏</a></div>
+  return `<div class="h1-row"><div class="h1">${esc(p.displayName)}</div>${href ? `<a class="btn pri" href="${href}" target="_blank" rel="noopener noreferrer">去 X 查看原帖 ↗</a>` : ''}</div>
+    <div style="margin-bottom:12px"><a href="#/posts/${encodeURIComponent(p.handle)}">← 返回 ${esc(p.displayName)}</a></div>
     <div class="panel" style="margin-bottom:14px">
       <div style="display:flex;align-items:center;flex-wrap:wrap;gap:6px">${badges}</div>
       <div class="post-fulltext">${esc(p.text || '（该帖无文本正文）')}</div>
     </div>
     ${cards}
-    ${sec('浏览增长走势', '来自历次定时采样快照 · 悬停点位看详情')}
+    ${sec('浏览增长走势', '自动聚焦变化区间 · 悬停点位看详情')}
     <div class="panel"><div class="chartbox" id="c-post-curve"></div></div>
     ${mixPanel}
     ${sec('历史采样记录', `${p.snapshots?.length || 0} 次`)}
@@ -394,6 +458,37 @@ const AI_PRESETS = {
   ollama: { baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen2.5:14b' },
 };
 
+function formatRunLists(raw) {
+  if (!raw) return '';
+  let arr = [];
+  try {
+    const parsed = JSON.parse(String(raw));
+    arr = Array.isArray(parsed) ? parsed : [String(raw)];
+  } catch {
+    arr = String(raw).split(',').map(s => s.trim()).filter(Boolean);
+  }
+  const map = { matrix: '自有矩阵', benchmark: '参考对标' };
+  return arr.map(k => map[k] || k).join(' + ');
+}
+
+function formatRunNote(note) {
+  if (!note) return '';
+  const text = String(note).trim();
+  if (!text.startsWith('{')) return text;
+  try {
+    const obj = JSON.parse(text);
+    const parts = [];
+    const d = obj.dropped || {};
+    if (d.retweet > 0) parts.push(`过滤 ${d.retweet} 条纯转发`);
+    if (d.reply_to_others > 0) parts.push(`过滤 ${d.reply_to_others} 条回复他人`);
+    if (d.reply_to_commenters > 0) parts.push(`过滤 ${d.reply_to_commenters} 条回复评论`);
+    if (obj.pending > 0) parts.push(`待补抓 ${obj.pending} 条`);
+    return parts.join(' · ');
+  } catch {
+    return text;
+  }
+}
+
 function vSystem() {
   const quota = S.quota || {};
   const runs = S.runs || [];
@@ -406,15 +501,18 @@ function vSystem() {
   const remItems = S.reminders?.items || [];
   const ops = S.ops || { running: false, task: '', lastResult: null, lastError: '', env: null };
   const env = ops.env;
+  const foldAttr = (id) => `data-fold-id="${id}"${openFolds.has(id) ? ' open' : ''}`;
 
   const cliTileVal = !env ? '未检测' : (!env.installed ? '未安装' : (env.authenticated ? `@${env.username || '已登录'}` : '未登录'));
   const cliTileSub = !env ? '点击下方体检按钮核验' : (env.version || env.error || '');
 
   // Twitter CLI 环境体检与分步引导
   let envBody = '';
+  let envSummaryTag = '<span class="b-tag">待检测</span>';
   if (!env) {
-    envBody = `<div class="env-box"><div class="fine" style="margin:0">尚未执行本机 Twitter CLI 环境体检。点击右侧按钮可验证工具安装与 X 只读登录状态。</div></div>`;
+    envBody = `<div class="env-box"><div class="fine" style="margin:0">尚未执行本机 Twitter CLI 环境体检。点击上方「试运行 / 重新体检环境」可验证工具安装与 X 只读登录状态。</div></div>`;
   } else if (env.installed && env.authenticated) {
+    envSummaryTag = `<span class="st-chip published"><i>✓</i>@${esc(env.username || '已登录')}</span>`;
     envBody = `<div class="env-box">
       <div style="display:flex;align-items:center;flex-wrap:wrap;gap:10px">
         <span class="st-chip published"><i>✓</i>环境就绪</span>
@@ -425,18 +523,20 @@ function vSystem() {
       <div class="fine" style="margin:0">路径：<code>${esc(env.bin)}</code> · 仅执行只读查询命令，绝不自动发帖或互动。</div>
     </div>`;
   } else if (!env.installed) {
+    envSummaryTag = '<span class="st-chip failed"><i>✕</i>未安装</span>';
     envBody = `<div class="env-box">
       <div><span class="st-chip failed"><i>✕</i>未检测到 Twitter CLI</span> <span class="fine" style="margin-left:8px">${esc(env.error)}</span></div>
       <div class="fine" style="margin:0">1. 在终端运行下面任意一条命令安装工具：</div>
       <div class="env-cmd"><span>pipx install twitter-cli</span><button type="button" data-copy="pipx install twitter-cli">复制</button></div>
       <div class="env-cmd"><span>uv tool install twitter-cli</span><button type="button" data-copy="uv tool install twitter-cli">复制</button></div>
-      <div class="fine" style="margin:0">2. 安装完后在本机浏览器登录 X，再点击上方「试运行体检」确认就绪。</div>
+      <div class="fine" style="margin:0">2. 安装完后在本机浏览器登录 X，再点击上方「试运行 / 重新体检环境」确认就绪。</div>
     </div>`;
   } else {
+    envSummaryTag = '<span class="st-chip awaiting_user"><i>!</i>未登录</span>';
     envBody = `<div class="env-box">
       <div><span class="st-chip awaiting_user"><i>!</i>已安装但未登录</span> <span class="b-tag" style="margin-left:6px">${esc(env.version || '')}</span></div>
       <div class="fine" style="margin:0;color:var(--crit)">${esc(env.error)}</div>
-      <div class="fine" style="margin:0">1. 在本机 Chrome 打开 X 登录你要用于只读采集的账号（建议使用非主力观察号）；<br>2. 登录完成后，点击上方「试运行体检」验证会话是否已生效。</div>
+      <div class="fine" style="margin:0">1. 在本机 Chrome 打开 X 登录你要用于只读采集的账号（建议使用非主力观察号）；<br>2. 登录完成后，点击上方「试运行 / 重新体检环境」验证会话是否已生效。</div>
       <div class="btns"><a class="btn pri" href="https://x.com/login" target="_blank" rel="noopener noreferrer">打开 X 登录页 ↗</a></div>
     </div>`;
   }
@@ -452,12 +552,27 @@ function vSystem() {
   const runRows = runs.map(run => {
     const [cls, label] = runLabel(run.status);
     const time = run.started_at ? when(run.started_at) : '';
-    const listsText = run.lists ? ` · ${run.lists}` : '';
+    const listsLabel = formatRunLists(run.lists);
+    const listsText = listsLabel ? ` · ${listsLabel}` : '';
     const keptText = run.posts_kept != null ? ` · 入库 ${run.posts_kept} 帖` : '';
-    return `<div class="prow pl-row"><span class="st-chip ${cls}"><i>${label.slice(0, 1)}</i>${label}</span><span>${time}${esc(listsText)}${esc(keptText)}</span>${run.note ? `<span class="d">${esc(run.note)}</span>` : ''}</div>`;
+    const niceNote = formatRunNote(run.note);
+    return `<div class="prow pl-row"><span class="st-chip ${cls}"><i>${label.slice(0, 1)}</i>${label}</span><span>${time}${esc(listsText)}${esc(keptText)}</span>${niceNote ? `<span class="d">${esc(niceNote)}</span>` : ''}</div>`;
   }).join('') || '<div class="empty" style="height:12vh">还没有运行记录</div>';
-  const deadRows = dead.map(account => `<div class="prow pl-row"><span class="st-chip failed"><i>!</i>${esc(deadLabel(account.status))}</span><span>${esc(nameOf(account.handle))} (@${esc(account.handle)})${account.detail ? ` · ${esc(account.detail)}` : ''}</span></div>`).join('') || '<div class="empty" style="height:8vh">没有失效账号</div>';
-  const conflictRows = conflicts.length ? conflicts.map(() => '<div class="prow pl-row"><span class="st-chip awaiting_user"><i>!</i>冲突</span></div>').join('') : '<div class="fine">没有冲突副本</div>';
+  const deadRows = dead.map(account => `<div class="prow pl-row"><span class="st-chip failed"><i>!</i>${esc(deadLabel(account.status))}</span><span>${esc(nameOf(account.handle))} (@${esc(account.handle)})${account.detail ? ` · ${esc(account.detail)}` : ''}</span></div>`).join('') || '<div class="fine" style="margin:4px 0">没有失效账号</div>';
+  const conflictRows = conflicts.length ? conflicts.map(() => '<div class="prow pl-row"><span class="st-chip awaiting_user"><i>!</i>冲突</span></div>').join('') : '<div class="fine" style="margin:4px 0">没有冲突副本</div>';
+
+  const remTable = remItems.length ? `<div class="tw"><table class="rem-tbl">
+    <thead><tr><th class="col-sw">启用</th><th class="col-title">填报事项</th><th class="col-cyc">周期</th><th class="col-aud">适用人员</th><th class="col-st">状态</th><th class="col-note">说明</th><th class="col-act">操作</th></tr></thead>
+    <tbody>${remItems.map(r => `<tr>
+      <td class="col-sw"><input class="switch" type="checkbox" data-rem-toggle="${esc(r.id)}" ${r.enabled ? 'checked' : ''}></td>
+      <td class="col-title">${esc(r.title)}</td>
+      <td class="col-cyc"><span class="b-tag win">${esc(r.scheduleText)}</span></td>
+      <td class="col-aud">${r.audience ? `<span class="b-tag">${esc(r.audience)}</span>` : '<span style="color:var(--t3)">–</span>'}</td>
+      <td class="col-st">${r.completed ? '<span class="st-chip published"><i>✓</i>本周期已读</span>' : (r.due ? '<span class="st-chip awaiting_user"><i>!</i>今日待办</span>' : '<span style="color:var(--t3);font-size:12px">未到期</span>')}${r.notifyTelegram ? ' <span class="b-tag time">TG</span>' : ''}</td>
+      <td class="col-note">${r.note ? esc(r.note) : '<span style="color:var(--t3)">–</span>'}</td>
+      <td class="col-act"><button class="btn" type="button" data-rem-del="${esc(r.id)}" style="padding:4px 10px;font-size:12px">删除</button></td>
+    </tr>`).join('')}</tbody>
+  </table></div>` : '<div class="fine" style="margin:0 0 8px">暂未添加定时提醒规则。展开下方按钮即可自由添加周期填报提醒。</div>';
 
   after = () => {
     if (!env && !envAutoChecked) {
@@ -466,15 +581,25 @@ function vSystem() {
         if (S && res.ops) { S.ops = res.ops; if (location.hash === '#/system') render(); }
       }).catch(() => {});
     }
+    for (const el of document.querySelectorAll('details[data-fold-id]')) {
+      el.addEventListener('toggle', () => {
+        const id = el.dataset.foldId;
+        if (el.open) openFolds.add(id);
+        else openFolds.delete(id);
+      });
+    }
   };
 
   const quotaVal = quota.dayUsed == null ? '未获取' : (quota.dayLeft == null ? `${fmt(quota.dayUsed)} 次` : `${fmt(quota.dayUsed)} / 剩 ${metricText(quota.dayLeft)}`);
   const quotaSub = quota.dayLeft == null ? `今日已调用 · 本分钟上限 ${fmt(quota.minuteCap)}` : `本分钟上限 ${fmt(quota.minuteCap)}`;
-  return `<div class="h1">系统</div>
-    ${healthNotices(S.health || {})}
-    <div class="grid g4">${tile('守护服务', '运行中', '本机常驻监控', 'accent-green')}${tile('Twitter CLI', esc(cliTileVal), esc(cliTileSub), 'accent-blue')}${tile('今日采集调用', quotaVal, quotaSub, 'accent-indigo')}${tile('Telegram 通知', tg.enabled ? '已启用' : '未启用', tg.hasToken ? '已保存 Token' : '尚未配置', 'accent-amber')}</div>
+  const kpiSummary = kpi.target > 0 ? `目标 ${fmt(kpi.target)}（每月 ${kpi.cycleStartDay || 1} 号起算 · 当前 ${fmt(kpi.actual || 0)}）` : '未设置目标（与大屏月度目标同步）';
+  const tgSummary = tg.enabled ? `已启用${tg.chatId ? ` · Chat ${esc(tg.chatId)}` : ''}` : '未启用';
+  const aiSummary = ai.enabled ? `已就绪（${esc(ai.model)}）` : '未配置（默认走外部 MCP 客户端）';
 
-    ${sec('主动采集与开机后台运行', '支持立即采集，并可开关 macOS 后台无终端开机自启')}
+  return `${healthNotices(S.health || {})}
+    <div class="grid g4" style="margin-top:4px">${tile('守护服务', '运行中', '本机常驻监控', 'accent-green')}${tile('Twitter CLI', esc(cliTileVal), esc(cliTileSub), 'accent-blue')}${tile('今日采集调用', quotaVal, quotaSub, 'accent-indigo')}${tile('Telegram 通知', tg.enabled ? '已启用' : '未启用', tg.hasToken ? '已保存 Token' : '尚未配置', 'accent-amber')}</div>
+
+    ${sec('主动采集与开机后台运行', '支持立即触发只读采集，并可开关 macOS 无终端开机自启')}
     <div class="panel">
       <div class="ops-bar">
         <button class="btn pri" type="button" data-ops-sync="matrix" ${ops.running ? 'disabled' : ''}>立即采集自有矩阵</button>
@@ -491,98 +616,46 @@ function vSystem() {
       </div>
     </div>
 
-    ${sec('定时工作提醒（固定周期填报提示）', '到期当天首次进入页面自动居中弹窗，点「已读」即可，右上角铃铛随时可查')}
+    ${sec('定时工作提醒', '到期当天首次进入页面自动弹窗，点「已读」即可，右上角铃铛随时可查')}
     <div class="panel">
-      ${remItems.length ? remItems.map(r => `<div class="prow pl-row" style="justify-content:space-between">
-          <div style="display:flex;align-items:center;flex-wrap:wrap;gap:8px;min-width:0">
-            <input class="switch" type="checkbox" data-rem-toggle="${esc(r.id)}" ${r.enabled ? 'checked' : ''}>
-            <b>${esc(r.title)}</b>
-            <span class="b-tag win">${esc(r.scheduleText)}</span>
-            ${r.audience ? `<span class="b-tag">${esc(r.audience)}</span>` : ''}
-            ${r.notifyTelegram ? '<span class="b-tag time">同步 Telegram</span>' : ''}
-            ${r.completed ? '<span class="st-chip published"><i>✓</i>本周期已读</span>' : (r.due ? '<span class="st-chip awaiting_user"><i>!</i>今日待办</span>' : '')}
-            ${r.note ? `<span class="fine" style="margin:0">${esc(r.note)}</span>` : ''}
+      ${remTable}
+      <details class="cfg-fold" ${foldAttr('rem-add')} style="margin:10px 0 0;padding:10px 0 0;border-top:1px solid var(--line)">
+        <summary><div class="cfg-fold-hd"><span style="font-size:13.5px;font-weight:600;color:var(--accent)">+ 添加新定时提醒</span></div></summary>
+        <div class="cfg-fold-body" style="border-top:0;padding-top:6px">
+          <div class="grid2">
+            <div><label class="lab" for="rem-title">填报事项</label><input class="inp" id="rem-title" placeholder="例如：每周自媒体数据表"></div>
+            <div><label class="lab" for="rem-audience">适用人员（可选）</label><input class="inp" id="rem-audience" placeholder="例如：全员 / 常规短剧负责人"></div>
+            <div>
+              <label class="lab" for="rem-type">提醒周期</label>
+              <select class="inp" id="rem-type">
+                <option value="daily">每天</option>
+                <option value="weekly">每周指定星期</option>
+                <option value="every_n_days">每 N 天</option>
+                <option value="monthly">每月指定日期</option>
+                <option value="month_last_day">每月最后一天</option>
+                <option value="once">单次指定日期</option>
+              </select>
+            </div>
+            <div>
+              <label class="lab" for="rem-day">周期参数（每周填 1-7；每 N 天填天数；每月填 1-28；每天/月末留空）</label>
+              <input class="inp" id="rem-day" placeholder="例如：周五填 5；每 7 天填 7">
+            </div>
           </div>
-          <button class="btn" type="button" data-rem-del="${esc(r.id)}">删除</button>
-        </div>`).join('') : '<div class="fine" style="margin:0 0 10px">暂未添加定时提醒规则。可在下方自由添加周期填报提醒。</div>'}
-      <div style="margin-top:10px;padding-top:12px;border-top:1px solid var(--line)">
-        <div class="grid2">
-          <div><label class="lab" for="rem-title">填报事项</label><input class="inp" id="rem-title" placeholder="例如：每周自媒体数据表"></div>
-          <div><label class="lab" for="rem-audience">适用人员（可选）</label><input class="inp" id="rem-audience" placeholder="例如：全员 / 常规短剧负责人"></div>
-          <div>
-            <label class="lab" for="rem-type">提醒周期</label>
-            <select class="inp" id="rem-type">
-              <option value="daily">每天</option>
-              <option value="weekly">每周指定星期</option>
-              <option value="every_n_days">每 N 天</option>
-              <option value="monthly">每月指定日期</option>
-              <option value="month_last_day">每月最后一天</option>
-              <option value="once">单次指定日期</option>
-            </select>
-          </div>
-          <div>
-            <label class="lab" for="rem-day">周期参数（每周填 1-7；每 N 天填天数；每月填 1-28；每天/月末留空）</label>
-            <input class="inp" id="rem-day" placeholder="例如：周五填 5；每 7 天填 7">
+          <label class="lab" for="rem-note">填写说明（可选）</label>
+          <input class="inp" id="rem-note" placeholder="例如：选择当周标签页">
+          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-top:10px">
+            <label class="swrow" style="margin:0"><input class="switch" type="checkbox" id="rem-tg"><span>到期当天同步推送到 Telegram</span></label>
+            <button class="btn pri" type="button" id="rem-add">添加定时提醒</button>
           </div>
         </div>
-        <label class="lab" for="rem-note">填写说明（可选）</label>
-        <input class="inp" id="rem-note" placeholder="例如：选择当周标签页">
-        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-top:10px">
-          <label class="swrow" style="margin:0"><input class="switch" type="checkbox" id="rem-tg"><span>到期当天同步推送到 Telegram</span></label>
-          <button class="btn pri" type="button" id="rem-add">添加定时提醒</button>
-        </div>
-      </div>
+      </details>
     </div>
 
-    ${sec('采集环境与 Twitter CLI 账号引导', '只读采集通道状态 · 支持复制给 AI 自动装好')}
-    <div class="panel">
-      ${envBody}
-      <div class="agent-prompt">
-        <div class="agent-prompt-bar">
-          <span style="font-size:13px;color:var(--t2)"><b>懒人自动配置</b>：不想手动装环境？一键复制 Prompt 发给 Claude / Codex / Cursor 等 AI Agent 自动帮你装好</span>
-          <button class="btn pri" type="button" id="copy-agent-prompt">复制 AI 自动安装 Prompt</button>
-        </div>
-        <details style="margin-top:6px;border-top:0;padding:4px 0 0">
-          <summary style="font-size:12px;color:var(--t3)">预览完整自动安装 Prompt</summary>
-          <pre>${esc(AGENT_INSTALL_PROMPT)}</pre>
-        </details>
-      </div>
-    </div>
-
-    ${sec('AI 分析接口配置（独立模式）', '可选：不靠 T3 / MCP 也能直接连 OpenAI 兼容 API 生成今日建议')}
-    <div class="panel">
-      <div class="ph">
-        <h3>OpenAI 兼容接口</h3>
-        <span class="note">${ai.enabled ? `✓ 已就绪（${esc(ai.model)}）` : '未配置（当前默认走外部 MCP 客户端）'}</span>
-      </div>
-      <div class="btns" style="margin-bottom:8px">
-        <button class="btn" type="button" data-ai-preset="deepseek">DeepSeek</button>
-        <button class="btn" type="button" data-ai-preset="openai">OpenAI</button>
-        <button class="btn" type="button" data-ai-preset="openrouter">OpenRouter</button>
-        <button class="btn" type="button" data-ai-preset="gemini">Gemini 兼容</button>
-        <button class="btn" type="button" data-ai-preset="ollama">Ollama 本地</button>
-      </div>
-      <div class="grid2">
-        <div>
-          <label class="lab" for="ai-base-url">Base URL</label>
-          <input class="inp" id="ai-base-url" value="${esc(ai.baseUrl || '')}" placeholder="例如 https://api.deepseek.com/v1">
-        </div>
-        <div>
-          <label class="lab" for="ai-model">Model 模型名</label>
-          <input class="inp" id="ai-model" value="${esc(ai.model || '')}" placeholder="例如 deepseek-chat / gpt-4o-mini">
-        </div>
-      </div>
-      <label class="lab" for="ai-key">API Key（本地 Ollama 可留空）</label>
-      <input class="inp" id="ai-key" type="password" autocomplete="off" placeholder="${ai.hasKey ? '已保存，留空保留原 API Key' : '输入你的 API Key（仅保存在本机 600 权限文件）'}">
-      <div class="btns" style="margin-top:12px">
-        <button class="btn pri" type="button" id="ai-save">保存 AI 配置</button>
-        <button class="btn" type="button" id="ai-generate">立即用 AI 生成今日建议</button>
-      </div>
-    </div>
-
-    <div class="sys-2col sys-itg">
-      <div class="panel">
-        <div class="ph"><h3>月度曝光 KPI 目标</h3><span class="note">仅统计自有矩阵</span></div>
+    ${sec('高级配置', '低频配置默认折叠收起，点击按需展开修改')}
+    <details class="panel cfg-fold" ${foldAttr('kpi')}>
+      <summary><div class="cfg-fold-hd"><h3>月度曝光 KPI 目标</h3><span class="fine" style="margin:0">${esc(kpiSummary)}</span></div></summary>
+      <div class="cfg-fold-body">
+        <div class="fine" style="margin:0 0 8px">与大屏顶部的月度目标进度条共用同一份配置，仅统计自有矩阵号。</div>
         <label class="lab" for="kpi-target">月度曝光目标（例如 3000000 表示 300 万）</label>
         <input class="inp" id="kpi-target" type="number" min="0" step="10000" value="${kpi.target || ''}" placeholder="输入目标曝光量，填 0 为关闭">
         <div class="btns" style="margin-top:8px">
@@ -595,9 +668,11 @@ function vSystem() {
         <div class="btns"><button class="btn pri" type="button" id="kpi-save">保存 KPI 目标</button></div>
         <div class="fine">本周期（${esc(kpi.periodStart || '')} ~ ${esc(kpi.periodEnd || '')}）当前自有累计：<b>${fmt(kpi.actual || 0)}</b></div>
       </div>
+    </details>
 
-      <div class="panel">
-        <div class="ph"><h3>Telegram 通知</h3><span class="note">${tg.enabled ? '✓ 已启用' : '未启用'}</span></div>
+    <details class="panel cfg-fold" ${foldAttr('tg')}>
+      <summary><div class="cfg-fold-hd"><h3>Telegram 通知</h3><span class="fine" style="margin:0">${tgSummary}</span></div></summary>
+      <div class="cfg-fold-body">
         <label class="swrow" style="margin-top:0"><input class="switch" type="checkbox" id="tg-enabled" ${tg.enabled ? 'checked' : ''}><span>启用新评论 / 爆款起飞 / 异常限流与每日简报推送</span></label>
         <label class="lab" for="tg-token">Bot Token</label>
         <input class="inp" id="tg-token" type="password" autocomplete="off" placeholder="${tg.hasToken ? '已保存，留空保留原 Token' : '从 @BotFather 获取的 Bot Token'}">
@@ -608,7 +683,53 @@ function vSystem() {
           <button class="btn" type="button" id="tg-test">测试发送</button>
         </div>
       </div>
-    </div>
+    </details>
+
+    <details class="panel cfg-fold" ${foldAttr('ai')}>
+      <summary><div class="cfg-fold-hd"><h3>AI 分析接口配置（独立模式）</h3><span class="fine" style="margin:0">${aiSummary}</span></div></summary>
+      <div class="cfg-fold-body">
+        <div class="btns" style="margin-bottom:8px">
+          <button class="btn" type="button" data-ai-preset="deepseek">DeepSeek</button>
+          <button class="btn" type="button" data-ai-preset="openai">OpenAI</button>
+          <button class="btn" type="button" data-ai-preset="openrouter">OpenRouter</button>
+          <button class="btn" type="button" data-ai-preset="gemini">Gemini 兼容</button>
+          <button class="btn" type="button" data-ai-preset="ollama">Ollama 本地</button>
+        </div>
+        <div class="grid2">
+          <div>
+            <label class="lab" for="ai-base-url">Base URL</label>
+            <input class="inp" id="ai-base-url" value="${esc(ai.baseUrl || '')}" placeholder="例如 https://api.deepseek.com/v1">
+          </div>
+          <div>
+            <label class="lab" for="ai-model">Model 模型名</label>
+            <input class="inp" id="ai-model" value="${esc(ai.model || '')}" placeholder="例如 deepseek-chat / gpt-4o-mini">
+          </div>
+        </div>
+        <label class="lab" for="ai-key">API Key（本地 Ollama 可留空）</label>
+        <input class="inp" id="ai-key" type="password" autocomplete="off" placeholder="${ai.hasKey ? '已保存，留空保留原 API Key' : '输入你的 API Key（仅保存在本机 600 权限文件）'}">
+        <div class="btns" style="margin-top:12px">
+          <button class="btn pri" type="button" id="ai-save">保存 AI 配置</button>
+          <button class="btn" type="button" id="ai-generate">立即用 AI 生成今日建议</button>
+        </div>
+      </div>
+    </details>
+
+    <details class="panel cfg-fold" ${foldAttr('env')}>
+      <summary><div class="cfg-fold-hd"><h3>采集环境与 AI 自动安装引导</h3>${envSummaryTag}</div></summary>
+      <div class="cfg-fold-body">
+        ${envBody}
+        <div class="agent-prompt">
+          <div class="agent-prompt-bar">
+            <span style="font-size:13px;color:var(--t2)"><b>懒人自动配置</b>：不想手动装环境？一键复制 Prompt 发给 Claude / Codex / Cursor 等 AI Agent 自动帮你装好</span>
+            <button class="btn pri" type="button" id="copy-agent-prompt">复制 AI 自动安装 Prompt</button>
+          </div>
+          <details style="margin-top:6px;border-top:0;padding:4px 0 0">
+            <summary style="font-size:12px;color:var(--t3)">预览完整自动安装 Prompt</summary>
+            <pre>${esc(AGENT_INSTALL_PROMPT)}</pre>
+          </details>
+        </div>
+      </div>
+    </details>
 
     <div class="sys-2col">
       <div class="panel sys-tasks">
@@ -626,10 +747,10 @@ function vSystem() {
       </div>
     </div>
 
-    ${sec('失效账号', `${dead.length} 个`)}
-    <div class="panel">${deadRows}</div>
-    ${sec('冲突副本', conflicts.length ? `${conflicts.length} 份` : '没有')}
-    <div class="panel">${conflictRows}</div>`;
+    <div class="sys-2col" style="margin-top:14px">
+      <div class="panel"><div class="ph"><h3>失效账号</h3><span class="note">${dead.length} 个</span></div>${deadRows}</div>
+      <div class="panel"><div class="ph"><h3>冲突副本</h3><span class="note">${conflicts.length ? `${conflicts.length} 份` : '没有'}</span></div>${conflictRows}</div>
+    </div>`;
 }
 
 function renderBellOverlay() {
@@ -716,7 +837,10 @@ async function load() {
   try {
     const next = await api('/api/status');
     const sig = `${next.runs?.[0]?.run_id || ''}|${next.ops?.finishedAt || ''}`;
-    if (lastRunSig && sig !== lastRunSig) postCache.clear();
+    if (lastRunSig && sig !== lastRunSig) {
+      postCache.clear();
+      calCache.clear();
+    }
     lastRunSig = sig;
     S = next;
     render();
@@ -825,9 +949,35 @@ document.addEventListener('click', async (event) => {
     location.hash = cardLink.dataset.cardHref;
     return;
   }
-  const calScopeTab = event.target.closest('[data-cal-scope]');
-  if (calScopeTab) {
-    calScope = calScopeTab.dataset.calScope;
+  const editNoteBtn = event.target.closest('[data-edit-note]');
+  if (editNoteBtn) {
+    const handle = editNoteBtn.dataset.editNote;
+    const cur = editNoteBtn.dataset.curNote || '';
+    const nextNote = prompt(`修改 @${handle} 的备注（留空可清空）：`, cur);
+    if (nextNote === null || nextNote.trim() === cur.trim()) return;
+    try {
+      await postWatch({ action: 'note', handle, note: nextNote.trim() });
+      toast('备注已保存');
+      await load();
+    } catch (error) { toast(error.message); }
+    return;
+  }
+  if (event.target.id === 'cal-prev') {
+    calMonth = shiftMonth(calMonth || shanghaiYmd(new Date()).slice(0, 7), -1);
+    calSelectedDay = '';
+    render();
+    return;
+  }
+  if (event.target.id === 'cal-next') {
+    calMonth = shiftMonth(calMonth || shanghaiYmd(new Date()).slice(0, 7), 1);
+    calSelectedDay = '';
+    render();
+    return;
+  }
+  if (event.target.id === 'cal-today') {
+    const today = shanghaiYmd(new Date());
+    calMonth = today.slice(0, 7);
+    calSelectedDay = today;
     render();
     return;
   }
@@ -937,7 +1087,7 @@ document.addEventListener('click', async (event) => {
     event.target.textContent = '正在分析生成中…';
     try {
       await postJson('/api/ai', { action: 'generate' });
-      toast('已生成最新明日运营建议，去大屏查看');
+      toast('已生成最新明日运营建议，去矩阵页查看');
       await load();
     } catch (error) { toast(error.message); }
     finally { if (event.target.isConnected) { event.target.disabled = false; event.target.textContent = oldText; } }
@@ -1030,6 +1180,12 @@ document.addEventListener('click', async (event) => {
 });
 document.addEventListener('change', async (event) => {
   const input = event.target;
+  if (input.id === 'cal-month-pick') {
+    calMonth = input.value;
+    calSelectedDay = '';
+    render();
+    return;
+  }
   if (input.id === 'toggle-handle-id') {
     showHandle = input.checked;
     try { localStorage.setItem('xm_show_handle', showHandle ? '1' : '0'); } catch { /* 忽略隐私模式限制 */ }

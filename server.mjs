@@ -14,7 +14,7 @@ import { generateAiBriefing, readAiConfig, writeAiConfig } from './lib/ai-briefi
 import { computeKpiProgress, writeKpiConfig } from './lib/kpi.mjs';
 import { loadAccountAnalytics, loadAccountCurves, loadMatrixBundle, loadPausedAccounts, loadPosts } from './lib/matrix-query.mjs';
 import { readTelegramConfig, sendTelegramText, writeTelegramConfig } from './lib/notify.mjs';
-import { createOpsController, getAutostartStatus, loadPostDetail, setAutostart } from './lib/ops.mjs';
+import { createOpsController, getAutostartStatus, loadCalendarMonth, loadPostDetail, setAutostart } from './lib/ops.mjs';
 import { applyReminderAction, dispatchDueRemindersToTelegram, evaluateReminders } from './lib/reminders.mjs';
 import { loadStoredReports, rebuildReports } from './lib/reports.mjs';
 import { backupDatabase } from './lib/backup.mjs';
@@ -117,7 +117,7 @@ function statusBody(dataDir, db, opsState = null) {
   const posts = loadPosts(db, now);
   const matrixViews = loadMatrixBundle(db, now, posts);
   const matrix = matrixViews['7d'].rows;
-  const listed = db.prepare('SELECT handle, list, "group" AS group_name, display_name, enabled, note, status, status_detail, last_ok_at FROM watchlist ORDER BY list, handle').all();
+  const listed = db.prepare(`SELECT handle, list, "group" AS group_name, display_name, enabled, note, status, status_detail, last_ok_at FROM watchlist ORDER BY CASE WHEN list='matrix' THEN 0 ELSE 1 END, handle`).all();
   const issues = [
     ...healthIssues({
       accounts: listed.map(account => ({ identity: account.handle, status: account.status, enabled: account.enabled !== 0, lastSuccess: account.last_ok_at })),
@@ -415,6 +415,14 @@ export function createHandler({ appRoot, dataDir, key, db, twitterBin = 'twitter
       const detail = loadPostDetail(db, id, new Date());
       if (!detail) return send(res, 404, { error: '找不到这条推文' });
       return send(res, 200, { post: detail }, 'application/json; charset=utf-8', {}, req);
+    }
+    if (url.pathname === '/api/calendar') {
+      const month = url.searchParams.get('month') || shanghaiDate(new Date()).slice(0, 7);
+      try {
+        return send(res, 200, { month, posts: loadCalendarMonth(db, month) }, 'application/json; charset=utf-8', {}, req);
+      } catch (error) {
+        return send(res, 400, { error: error.message });
+      }
     }
     if (url.pathname === '/api/reports') {
       const now = new Date();

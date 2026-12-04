@@ -9,9 +9,10 @@ import { generateAiBriefing, readAiConfig, writeAiConfig } from '../lib/ai-brief
 import { detectAnomalies } from '../lib/insights.mjs';
 import { loadMatrixBundle, loadPausedAccounts } from '../lib/matrix-query.mjs';
 import { writeTelegramConfig } from '../lib/notify.mjs';
-import { getAutostartStatus, inspectTwitterEnv, loadPostDetail, setAutostart } from '../lib/ops.mjs';
+import { getAutostartStatus, inspectTwitterEnv, loadCalendarMonth, loadPostDetail, setAutostart } from '../lib/ops.mjs';
+import { buildReport } from '../lib/reports.mjs';
 import { applyReminderAction, dispatchDueRemindersToTelegram, evaluateReminders } from '../lib/reminders.mjs';
-import { pauseAccount, resumeAccount, setLifecycle } from '../lib/watchlist.mjs';
+import { pauseAccount, resumeAccount, setLifecycle, updateNote } from '../lib/watchlist.mjs';
 import { startServer } from '../server.mjs';
 
 function tempDir() {
@@ -384,6 +385,64 @@ test('定时工作提醒默认空白、支持到期弹窗/已完成/稍后提醒
       assert.equal(getAutostartStatus({ agentsDir: fakeAgents }).enabled, false);
     }
   } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('按月日历懒加载、备注编辑、流量报剔除对标、搜索时间到时分与单帖重复快照去重', async () => {
+  const dir = tempDir();
+  const db = openDatabase(path.join(dir, 'monitor.db'));
+  try {
+    const now = new Date('2026-12-04T04:00:00Z');
+    db.prepare(`INSERT INTO watchlist (handle, list, "group", display_name, enabled, status, updated_at, updated_by) VALUES ('m1', 'matrix', '短剧', '自有短剧', 1, 'ok', ?, 'test')`).run(now.toISOString());
+    db.prepare(`INSERT INTO watchlist (handle, list, "group", display_name, enabled, status, updated_at, updated_by) VALUES ('b1', 'benchmark', '对标', '对标大号', 1, 'ok', ?, 'test')`).run(now.toISOString());
+    const addPost = db.prepare(`INSERT INTO posts (post_id, handle, kind, created_at, text, url, first_seen, last_fetched) VALUES (?, ?, 'original', ?, ?, ?, ?, ?)`);
+    const addSnap = db.prepare(`INSERT INTO post_snapshots (post_id, run_id, source, fetched_at, impressions, likes, bookmarks) VALUES (?, ?, 'A', ?, ?, ?, ?)`);
+
+    addPost.run('p_nov', 'm1', '2026-11-28T06:00:00Z', '11月自有帖', 'https://x.com/m1/status/1', now.toISOString(), now.toISOString());
+    addPost.run('p_dec', 'm1', '2026-12-02T06:00:00Z', '12月自有帖', 'https://x.com/m1/status/2', now.toISOString(), now.toISOString());
+    addPost.run('p_b1', 'b1', '2026-11-28T07:00:00Z', '11月对标帖', 'https://x.com/b1/status/3', now.toISOString(), now.toISOString());
+    addSnap.run('p_nov', 'r1', '2026-11-29T01:00:00Z', 1200, 10, 2);
+    // 同一分钟两条完全相同的快照，应自动合并为 1 条
+    addSnap.run('p_dec', 'r1', '2026-12-04T00:20:05Z', 5000, 30, 5);
+    addSnap.run('p_dec', 'r2', '2026-12-04T00:20:42Z', 5000, 30, 5);
+    addSnap.run('p_dec', 'r3', '2026-12-04T02:30:00Z', 5800, 35, 6);
+    addSnap.run('p_b1', 'r3', '2026-11-29T02:30:00Z', 990000, 1000, 200);
+
+    // 1. 按月日历只含自有矩阵且严格按月切片
+    const nov = loadCalendarMonth(db, '2026-11');
+    const dec = loadCalendarMonth(db, '2026-12');
+    assert.equal(nov.length, 1);
+    assert.equal(nov[0].postId, 'p_nov');
+    assert.equal(dec.length, 1);
+    assert.equal(dec[0].postId, 'p_dec');
+    assert.throws(() => loadCalendarMonth(db, '2026-13'), /01 到 12/);
+
+    // 2. 单帖详情合并同分钟重复快照
+    const detail = loadPostDetail(db, 'p_dec', now);
+    assert.equal(detail.snapshots.length, 2);
+
+    // 3. 流量周报（上周 11/23~11/29）严格剔除对标账号（99 万不计入）
+    const weekRep = buildReport(db, 'week', now);
+    assert.equal(weekRep.rows.length, 1);
+    assert.equal(weekRep.rows[0].handle, 'm1');
+    assert.equal(weekRep.impressions, 1200);
+
+    // 4. 名单备注行内修改生效
+    updateNote(db, dir, 'm1', '主力短剧测试号');
+    const row = db.prepare('SELECT note FROM watchlist WHERE handle=?').get('m1');
+    assert.equal(row.note, '主力短剧测试号');
+
+    // 5. 异常搜索检测时间精确到时分
+    const tags = detectAnomalies(
+      { search_visible: 0, search_checked_at: '2026-12-03T17:42:10.000Z' },
+      [{ createdAt: '2026-12-02T06:00:00Z', impressions: 500, replies: 1, text: '测试' }],
+      now,
+    );
+    const hidden = tags.find(t => t.code === 'search_hidden');
+    assert.equal(hidden.reasons.some(e => e.includes('2026-12-04 01:42')), true);
+  } finally {
+    db.close();
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
