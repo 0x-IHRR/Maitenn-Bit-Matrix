@@ -1,7 +1,8 @@
-// 只读空页面。没有发帖、点赞、关注、评论、转发或私信的接口。
+// 监控与本机运维服务：严禁向 X 发起任何发帖、点赞、关注、评论、转发或私信写操作。
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { pathToFileURL } from 'node:url';
 import { assertSafeDataDir, ensureLayout, resolveConfig } from './lib/config.mjs';
 import { openDatabase } from './lib/db.mjs';
@@ -9,7 +10,10 @@ import { COOKIE_NAME, cookieHeader, ensureAccessKey, keyEqual, readCookie } from
 import { requestAllowed } from './lib/guard.mjs';
 import { readTunnel } from './lib/tunnel.mjs';
 import { readBriefing } from './lib/insights.mjs';
-import { loadAccountAnalytics, loadMatrixBundle, loadPosts } from './lib/matrix-query.mjs';
+import { computeKpiProgress, writeKpiConfig } from './lib/kpi.mjs';
+import { loadAccountAnalytics, loadAccountCurves, loadMatrixBundle, loadPosts } from './lib/matrix-query.mjs';
+import { readTelegramConfig, sendTelegramText, writeTelegramConfig } from './lib/notify.mjs';
+import { createOpsController, loadPostDetail } from './lib/ops.mjs';
 import { loadStoredReports, rebuildReports } from './lib/reports.mjs';
 import { backupDatabase } from './lib/backup.mjs';
 import { LIMITS } from './lib/plan.mjs';
@@ -56,13 +60,46 @@ const STATIC_FILES = {
   '/static/x.svg': ['web/logos/x.svg', 'image/svg+xml'],
 };
 
-function send(res, code, body, type = 'application/json; charset=utf-8', extra = {}) {
-  const payload = Buffer.isBuffer(body) || typeof body === 'string' ? body : JSON.stringify(body);
-  res.writeHead(code, { 'content-type': type, ...SECURITY, ...extra });
-  res.end(payload);
+function acceptsGzip(req) {
+  return /\bgzip\b/i.test(String(req?.headers?.['accept-encoding'] || ''));
 }
 
-function statusBody(dataDir, db) {
+function send(res, code, body, type = 'application/json; charset=utf-8', extra = {}, req = null) {
+  const raw = Buffer.isBuffer(body) ? body : Buffer.from(typeof body === 'string' ? body : JSON.stringify(body), 'utf8');
+  if (req && acceptsGzip(req) && raw.length > 2048 && !extra['content-encoding']) {
+    const gz = zlib.gzipSync(raw, { level: 6 });
+    res.writeHead(code, { 'content-type': type, 'content-encoding': 'gzip', vary: 'Accept-Encoding', ...SECURITY, ...extra });
+    res.end(gz);
+    return;
+  }
+  res.writeHead(code, { 'content-type': type, ...SECURITY, ...extra });
+  res.end(raw);
+}
+
+const FINGERPRINT_FILES = ['monitor.db', 'monitor.db-wal', 'briefing.json', 'kpi.json', 'telegram.json', 'quota.json', 'watchlist.csv'];
+function dataFingerprint(dataDir, opsState, epoch) {
+  const parts = [String(epoch), shanghaiDate(new Date()), opsState.running ? '1' : '0', opsState.finishedAt || '', opsState.env?.checkedAt || ''];
+  for (const name of FINGERPRINT_FILES) {
+    try {
+      const st = fs.statSync(path.join(dataDir, name));
+      parts.push(`${st.mtimeMs}:${st.size}`);
+    } catch {
+      parts.push('-');
+    }
+  }
+  return parts.join('|');
+}
+
+function telegramPublicStatus(dataDir) {
+  const tg = readTelegramConfig(dataDir);
+  return {
+    enabled: tg.enabled,
+    hasToken: Boolean(tg.botToken),
+    chatId: tg.chatId || '',
+  };
+}
+
+function statusBody(dataDir, db, opsState = null) {
   const tunnel = readTunnel(dataDir);
   const now = new Date();
   const posts = loadPosts(db, now);
@@ -89,7 +126,7 @@ function statusBody(dataDir, db) {
     },
     tunnel: { base: tunnel.base, at: tunnel.at },
     unavailable: ['主页访问', '链接点击'],
-    runs: db.prepare('SELECT run_id, source, lists, status, started_at, finished_at, calls, posts_kept, accounts_ok, accounts_failed, quota_day_left, note, slot FROM runs ORDER BY started_at DESC LIMIT 8').all(),
+    runs: db.prepare('SELECT run_id, source, lists, status, started_at, finished_at, calls, posts_kept, accounts_ok, accounts_failed, quota_day_left, note, slot FROM runs ORDER BY started_at DESC LIMIT 12').all(),
     posts,
     quota: quotaView(db, dataDir, now),
     conflicts: conflictFiles(dataDir),
@@ -111,7 +148,11 @@ function statusBody(dataDir, db) {
     })),
     matrix,
     matrixViews,
+    accountCurves: loadAccountCurves(db, now, posts),
     accountAnalytics: loadAccountAnalytics(db, now, posts),
+    kpi: computeKpiProgress(db, dataDir, now),
+    telegram: telegramPublicStatus(dataDir),
+    ops: opsState || { running: false, task: '', startedAt: '', finishedAt: '', lastResult: null, lastError: '', env: null },
     briefing: readBriefing(dataDir),
     reports: reportsFor(db, now),
     health: { issues },
@@ -176,8 +217,16 @@ function readJson(req) {
   });
 }
 
-export function createHandler({ appRoot, dataDir, key, db, twitterBin = 'twitter', probeRunner }) {
+export function createHandler({ appRoot, dataDir, key, db, twitterBin = 'twitter', probeRunner, envRunner, fetchImpl }) {
   const probing = new Set();
+  const staticCache = new Map();
+  let cacheEpoch = 0;
+  let statusCache = { fp: '', raw: null, gz: null };
+  const invalidateCache = () => {
+    cacheEpoch += 1;
+    statusCache = { fp: '', raw: null, gz: null };
+  };
+  const ops = createOpsController({ db, dataDir, twitterBin, envRunner, onDone: invalidateCache });
   const triggerProbe = (handle) => {
     const keyLower = String(handle || '').toLowerCase();
     if (!keyLower || probing.has(keyLower)) return;
@@ -192,9 +241,12 @@ export function createHandler({ appRoot, dataDir, key, db, twitterBin = 'twitter
             .run(`检测异常：${String(error?.message || error).slice(0, 120)}`, new Date().toISOString(), handle);
         } catch { /* 数据库已关闭时忽略 */ }
       })
-      .finally(() => probing.delete(keyLower));
+      .finally(() => {
+        probing.delete(keyLower);
+        invalidateCache();
+      });
   };
-  return async function handle(req, res) {
+  const handle = async function handle(req, res) {
     const port = req.socket.localPort;
     const tunnel = readTunnel(dataDir);
     const allowed = requestAllowed(req, { port, tunnelHostname: tunnel.hostname });
@@ -219,6 +271,7 @@ export function createHandler({ appRoot, dataDir, key, db, twitterBin = 'twitter
       if (!body) return send(res, 400, { error: '请求格式不对' });
       try {
         const result = applyWatchAction(db, dataDir, body);
+        invalidateCache();
         if ((body.action === 'add' && body.probe === true) || body.action === 'probe') {
           if (body.action === 'add') markChecking(db, result.handle);
           triggerProbe(result.handle);
@@ -228,29 +281,122 @@ export function createHandler({ appRoot, dataDir, key, db, twitterBin = 'twitter
       }
       catch (error) { return send(res, 400, { error: error.message }); }
     }
+    if (req.method === 'POST' && url.pathname === '/api/kpi') {
+      const body = await readJson(req);
+      if (!body) return send(res, 400, { error: '请求格式不对' });
+      try {
+        writeKpiConfig(dataDir, {
+          monthlyImpressionsTarget: body.monthlyImpressionsTarget,
+          cycleStartDay: body.cycleStartDay ?? 1,
+        });
+        invalidateCache();
+        return send(res, 200, { ok: true, kpi: computeKpiProgress(db, dataDir, new Date()) });
+      } catch (error) { return send(res, 400, { error: error.message }); }
+    }
+    if (req.method === 'POST' && url.pathname === '/api/telegram') {
+      const body = await readJson(req);
+      if (!body) return send(res, 400, { error: '请求格式不对' });
+      try {
+        const current = readTelegramConfig(dataDir);
+        if (body.action === 'test') {
+          if (!current.botToken || !current.chatId) throw new Error('请先填写并保存 Bot Token 与 Chat ID');
+          await sendTelegramText({
+            botToken: current.botToken,
+            chatId: current.chatId,
+            text: `✅ X 矩阵数据监控 Telegram 测试消息\n时间：${new Date().toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false })}`,
+            fetchImpl: fetchImpl || fetch,
+          });
+          return send(res, 200, { ok: true, sent: true });
+        }
+        const token = String(body.botToken || '').trim() || current.botToken;
+        const chatId = String(body.chatId ?? current.chatId).trim();
+        const enabled = body.enabled !== false && body.enabled !== 0;
+        writeTelegramConfig(dataDir, { botToken: token, chatId, enabled });
+        invalidateCache();
+        return send(res, 200, { ok: true, telegram: telegramPublicStatus(dataDir) });
+      } catch (error) { return send(res, 400, { error: error.message }); }
+    }
+    if (req.method === 'POST' && url.pathname === '/api/ops') {
+      const body = await readJson(req);
+      if (!body) return send(res, 400, { error: '请求格式不对' });
+      try {
+        if (body.action === 'env_check') {
+          const env = await ops.checkEnv();
+          invalidateCache();
+          return send(res, 200, { ok: true, env, ops: ops.getState() });
+        }
+        if (body.action === 'sync') {
+          const next = ops.triggerSync(body.scope || 'matrix');
+          invalidateCache();
+          return send(res, 200, { ok: true, ops: next });
+        }
+        return send(res, 400, { error: '不认识这个运维操作' });
+      } catch (error) { return send(res, 400, { error: error.message }); }
+    }
     if (req.method !== 'GET') {
       req.resume();
       return send(res, 405, { error: '没有这个写操作' });
     }
     req.resume();
     if (url.pathname === '/api/health') return send(res, 200, { ok: true, product: 'x-matrix-monitor', empty: true });
-    if (url.pathname === '/api/status') return send(res, 200, statusBody(dataDir, db));
+    if (url.pathname === '/api/status') {
+      const opsState = ops.getState();
+      const fp = dataFingerprint(dataDir, opsState, cacheEpoch);
+      if (statusCache.fp !== fp || !statusCache.raw) {
+        const jsonBuf = Buffer.from(JSON.stringify(statusBody(dataDir, db, opsState)), 'utf8');
+        statusCache = { fp, raw: jsonBuf, gz: null };
+      }
+      if (acceptsGzip(req) && statusCache.raw.length > 2048) {
+        if (!statusCache.gz) statusCache.gz = zlib.gzipSync(statusCache.raw, { level: 6 });
+        res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'content-encoding': 'gzip', vary: 'Accept-Encoding', ...SECURITY });
+        res.end(statusCache.gz);
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', ...SECURITY });
+      res.end(statusCache.raw);
+      return;
+    }
+    if (url.pathname === '/api/post') {
+      const id = url.searchParams.get('id') || '';
+      const detail = loadPostDetail(db, id, new Date());
+      if (!detail) return send(res, 404, { error: '找不到这条推文' });
+      return send(res, 200, { post: detail }, 'application/json; charset=utf-8', {}, req);
+    }
     if (url.pathname === '/api/reports') {
       const now = new Date();
-      if (url.searchParams.get('rebuild') === '1') rebuildReports(db, now);
-      return send(res, 200, { reports: loadStoredReports(db, now) });
+      if (url.searchParams.get('rebuild') === '1') {
+        rebuildReports(db, now);
+        invalidateCache();
+      }
+      return send(res, 200, { reports: loadStoredReports(db, now) }, 'application/json; charset=utf-8', {}, req);
     }
     if (url.pathname === '/manifest.webmanifest') return send(res, 200, manifest(), 'application/manifest+json');
     const file = STATIC_FILES[url.pathname];
     if (file) {
       const full = path.join(appRoot, file[0]);
       if (!full.startsWith(appRoot + path.sep) || !fs.existsSync(full)) return send(res, 404, '');
-      return send(res, 200, fs.readFileSync(full), file[1]);
+      const st = fs.statSync(full);
+      let entry = staticCache.get(full);
+      if (!entry || entry.mtimeMs !== st.mtimeMs || entry.size !== st.size) {
+        const raw = fs.readFileSync(full);
+        entry = { mtimeMs: st.mtimeMs, size: st.size, raw, gz: raw.length > 2048 ? zlib.gzipSync(raw, { level: 6 }) : null };
+        staticCache.set(full, entry);
+      }
+      if (entry.gz && acceptsGzip(req)) {
+        res.writeHead(200, { 'content-type': file[1], 'content-encoding': 'gzip', vary: 'Accept-Encoding', ...SECURITY });
+        res.end(entry.gz);
+        return;
+      }
+      res.writeHead(200, { 'content-type': file[1], ...SECURITY });
+      res.end(entry.raw);
+      return;
     }
-    if (url.pathname === '/') return send(res, 200, fs.readFileSync(path.join(appRoot, 'web/index.html')), 'text/html; charset=utf-8');
+    if (url.pathname === '/') return send(res, 200, fs.readFileSync(path.join(appRoot, 'web/index.html')), 'text/html; charset=utf-8', {}, req);
     if (url.pathname.startsWith('/api/')) return send(res, 404, { error: '没有这个接口' });
     return send(res, 404, '<!doctype html><meta charset="utf-8"><title>没有这一页</title><p>没有这一页。</p>', 'text/html; charset=utf-8');
   };
+  handle.invalidateCache = invalidateCache;
+  return handle;
 }
 
 export async function startServer(options = {}) {
@@ -265,12 +411,21 @@ export async function startServer(options = {}) {
   try { syncWatchlist(db, cfg.dataDir); } catch { /* 名单文件还没准备好时先跳过 */ }
   const keepBackup = () => { try { backupDatabase(db, cfg.dataDir, { keep: cfg.backupKeep }); } catch { /* 下一轮再备 */ } };
   keepBackup();
+  const handler = createHandler({
+    appRoot: cfg.appRoot,
+    dataDir: cfg.dataDir,
+    key,
+    db,
+    twitterBin: cfg.twitterBin,
+    probeRunner: options.probeRunner,
+    envRunner: options.envRunner,
+    fetchImpl: options.fetchImpl,
+  });
   const timer = setInterval(() => {
-    try { syncWatchlist(db, cfg.dataDir); } catch { /* 下一分钟再试 */ }
+    try { syncWatchlist(db, cfg.dataDir); handler.invalidateCache?.(); } catch { /* 下一分钟再试 */ }
     keepBackup();
   }, 60000);
   timer.unref?.();
-  const handler = createHandler({ appRoot: cfg.appRoot, dataDir: cfg.dataDir, key, db, twitterBin: cfg.twitterBin, probeRunner: options.probeRunner });
   const server = http.createServer((req, res) => {
     Promise.resolve(handler(req, res)).catch((error) => {
       try { send(res, 500, { error: '服务内部出错' }); } catch { /* 连接已经结束 */ }

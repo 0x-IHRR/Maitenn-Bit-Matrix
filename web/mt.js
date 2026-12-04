@@ -70,8 +70,15 @@ function topbar(O, on) {
   const week = weekName[new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Shanghai', weekday: 'short' }).format(now)] || '';
   const parts = shanghaiParts(now);
   const pick = (type) => parts.find(item => item.type === type).value;
-  const nav = [['#/matrix', '矩阵', 'matrix'], ['#/traffic', '流量', 'traffic'], ['#/watchlist', '名单', 'watchlist'], ['#/system', '系统', 'system']];
-  return `<div class="top"><a class="logo" href="#/matrix">X 矩阵数据监控</a><div class="nav">${nav.map(([href, text, key]) => `<a class="${key === on ? 'on' : ''}" href="${href}">${text}</a>`).join('')}</div>
+  const nav = [
+    ['#/screen', '大屏', 'screen'],
+    ['#/matrix', '矩阵', 'matrix'],
+    ['#/traffic', '流量', 'traffic'],
+    ['#/calendar', '日历', 'calendar'],
+    ['#/watchlist', '名单', 'watchlist'],
+    ['#/system', '系统', 'system'],
+  ];
+  return `<div class="top"><a class="logo" href="#/screen">X 矩阵数据监控</a><div class="nav">${nav.map(([href, text, key]) => `<a class="${key === on ? 'on' : ''}" href="${href}">${text}</a>`).join('')}</div>
     <div class="lights">${statusLights(O)}</div>
     <div class="clock"><small>${Number(pick('month'))}/${Number(pick('day'))} 周${week}</small>${pick('hour')}:${pick('minute')}</div>
     </div>`;

@@ -8,6 +8,10 @@ let slotLang = 'all';
 let slotMode = '24h';
 let slotRange = '30d';
 let benchOpen = false;
+let calScope = 'matrix';
+let calSelectedDay = '';
+let postCache = new Map();
+let envAutoChecked = false;
 let probePollTimer = null;
 let showHandle = (() => {
   try { return localStorage.getItem('xm_show_handle') === '1'; }
@@ -27,6 +31,10 @@ function accountCell(handle, displayName = '') {
   return `<a href="#/posts/${encodeURIComponent(handle)}"><b>${esc(title)}</b></a>${sub}`;
 }
 
+function vScreen() {
+  after = () => Editorial.drawScreen(S);
+  return Editorial.screen(S);
+}
 function vMatrix() {
   after = () => {
     Editorial.drawMatrix(S, { range: matrixRange, showHandle, slotScope, slotLang, slotMode, slotRange, benchOpen });
@@ -87,7 +95,7 @@ function vPosts(handle) {
     return `<tr>
       <td>${accountCell(post.handle, post.displayName)}</td>
       <td>${kindLabel(post.kind)}</td>
-      <td>${href ? `<a href="${href}" target="_blank" rel="noopener noreferrer">${esc((post.text || '').slice(0, 42)) || '–'}</a>` : (esc((post.text || '').slice(0, 42)) || '–')}</td>
+      <td><a href="#/post/${encodeURIComponent(post.postId)}">${esc((post.text || '').slice(0, 42)) || '无正文'}</a>${href ? ` <a href="${href}" target="_blank" rel="noopener noreferrer" title="打开原帖" style="color:var(--t3);font-size:11.5px">↗</a>` : ''}</td>
       <td>${viralChips(post.viral)}</td>
       <td class="n">${metricCell(post.impressions, post.dataTime ? when(post.dataTime) : '')}</td>
       <td class="n">${post.engagementRate == null ? '<span style="color:var(--t3)">未获取</span>' : `${esc(post.engagementRate)}%`}</td>
@@ -216,11 +224,136 @@ function vWatchlist() {
       <div class="btns"><button class="btn pri" type="button" id="wl-add">添加</button></div>
     </div>`;
 }
-async function postWatch(payload) {
-  const response = await fetch('/api/watchlist', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) });
+async function postJson(endpoint, payload) {
+  const response = await fetch(endpoint, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) });
   const body = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(body.error || '没成功');
   return body;
+}
+function postWatch(payload) {
+  return postJson('/api/watchlist', payload);
+}
+function shanghaiYmd(input = new Date()) {
+  const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date(input));
+  const pick = (t) => parts.find(i => i.type === t).value;
+  return `${pick('year')}-${pick('month')}-${pick('day')}`;
+}
+function vCalendar() {
+  const all = S.posts || [];
+  const list = calScope === 'all' ? all : all.filter(p => p.list !== 'benchmark');
+  const today = shanghaiYmd(new Date());
+  const anchor = Date.parse(`${today}T12:00:00+08:00`);
+  const byDay = new Map();
+  for (const post of list) {
+    if (!post.createdAt) continue;
+    const key = shanghaiYmd(post.createdAt);
+    const arr = byDay.get(key) || [];
+    arr.push(post);
+    byDay.set(key, arr);
+  }
+  // 过去 30 天起止，补齐首周一与末周日成标准 7 列月历
+  const startDate = new Date(anchor - 29 * 864e5);
+  const startDow = (new Date(`${shanghaiYmd(startDate)}T12:00:00+08:00`).getUTCDay() + 6) % 7; // 周一=0
+  const endDow = (new Date(`${today}T12:00:00+08:00`).getUTCDay() + 6) % 7;
+  const gridStartMs = anchor - (29 + startDow) * 864e5;
+  const gridEndMs = anchor + (6 - endDow) * 864e5;
+  const minWindow = shanghaiYmd(startDate);
+  if (!calSelectedDay || calSelectedDay < minWindow || calSelectedDay > today) {
+    calSelectedDay = byDay.has(today) ? today : ([...byDay.keys()].sort().pop() || today);
+  }
+  const cells = [];
+  for (let ms = gridStartMs; ms <= gridEndMs; ms += 864e5) {
+    const ymd = shanghaiYmd(new Date(ms));
+    const inRange = ymd >= minWindow && ymd <= today;
+    const dayPosts = inRange ? (byDay.get(ymd) || []) : [];
+    const imp = dayPosts.reduce((s, p) => s + (p.impressions || 0), 0);
+    const hasViral = dayPosts.some(p => p.viral?.absolute || p.viral?.relative);
+    const isToday = ymd === today;
+    const isSel = ymd === calSelectedDay;
+    const dots = dayPosts.slice(0, 6).map(p => `<i class="${p.viral?.absolute || p.viral?.relative ? 'viral' : ''}"></i>`).join('');
+    cells.push(`<div class="cal-x-cell ${inRange ? '' : 'out'} ${isSel ? 'on' : ''}" ${inRange ? `data-cal-day="${ymd}"` : ''}>
+      <div class="cal-x-day"><span>${Number(ymd.slice(5, 7))}/${Number(ymd.slice(8, 10))}</span>${isToday ? '<span class="today-b">今天</span>' : ''}</div>
+      ${dayPosts.length ? `<div class="cal-x-stat">${dayPosts.length} 帖</div><div class="cal-x-sub">曝光 ${esc(imp >= 10000 ? `${(imp / 10000).toFixed(1)}万` : imp.toLocaleString('zh-CN'))}</div><div class="cal-x-dots">${dots}</div>` : (inRange ? '<div class="cal-x-sub" style="color:var(--t3);margin-top:4px">无发帖</div>' : '')}
+    </div>`);
+  }
+  const activeDays = [...byDay.keys()].filter(k => k >= minWindow && k <= today).length;
+  const selPosts = (byDay.get(calSelectedDay) || []).sort((a, b) => (b.impressions || 0) - (a.impressions || 0));
+  const selRows = selPosts.map(post => {
+    const href = safeUrl(post.url);
+    return `<tr>
+      <td>${accountCell(post.handle, post.displayName)}</td>
+      <td>${kindLabel(post.kind)}</td>
+      <td><a href="#/post/${encodeURIComponent(post.postId)}">${esc((post.text || '').slice(0, 48)) || '无正文'}</a>${href ? ` <a href="${href}" target="_blank" rel="noopener noreferrer" style="color:var(--t3);font-size:11.5px">↗</a>` : ''}</td>
+      <td class="n">${metricCell(post.impressions)}</td>
+      <td class="n">${post.engagementRate == null ? '<span style="color:var(--t3)">未获取</span>' : `${esc(post.engagementRate)}%`}</td>
+      <td class="n">${metricCell(post.likes)}</td>
+      <td class="n">${metricCell(post.replies)}</td>
+      <td class="n">${metricCell(post.bookmarks)}</td>
+      <td>${post.createdAt ? when(post.createdAt) : '未获取'}</td>
+    </tr>`;
+  }).join('') || '<tr><td colspan="9"><div class="empty" style="height:12vh">这一天没有发帖记录</div></td></tr>';
+  const scopeTabs = `<div class="ctabs" style="margin:0">${[['matrix', '自有矩阵'], ['all', '全部账号']].map(([k, t]) => `<button class="ct ${calScope === k ? 'on' : ''}" type="button" data-cal-scope="${k}">${t}</button>`).join('')}</div>`;
+  return `<div class="h1-row"><div class="h1">日历</div>${scopeTabs}</div>
+    ${sec('过去 30 天发帖打卡', `活跃 ${activeDays}/30 天 · 红点代表爆款帖 · 点击日期看当天推文`)}
+    <div class="panel" style="padding:0;overflow:hidden">
+      <div class="cal-x-hd">${['周一', '周二', '周三', '周四', '周五', '周六', '周日'].map(d => `<div>${d}</div>`).join('')}</div>
+      <div class="cal-x-grid">${cells.join('')}</div>
+    </div>
+    ${sec(`${calSelectedDay} 发帖明细`, `${selPosts.length} 条 · 点击正文看单帖走势与完整文案`)}
+    <div class="panel"><div class="tw"><table><thead><tr><th>账号</th><th>类型</th><th>正文</th><th class="n">浏览</th><th class="n">互动率</th><th class="n">赞</th><th class="n">评</th><th class="n">藏</th><th>时间</th></tr></thead><tbody>${selRows}</tbody></table></div></div>`;
+}
+function vPostDetail(postId) {
+  const cached = postCache.get(postId);
+  if (!cached) {
+    after = () => {
+      api(`/api/post?id=${encodeURIComponent(postId)}`).then(body => {
+        postCache.set(postId, body.post);
+        if (location.hash.startsWith(`#/post/${encodeURIComponent(postId)}`)) render();
+      }).catch(err => {
+        postCache.set(postId, { error: err.message });
+        if (location.hash.startsWith(`#/post/${encodeURIComponent(postId)}`)) render();
+      });
+    };
+    return `<div class="h1">单帖档案</div><div class="panel"><div class="empty" style="height:36vh">正在加载单帖走势…</div></div>`;
+  }
+  if (cached.error) {
+    return `<div class="h1">单帖档案</div><div style="margin-bottom:12px"><a href="#/screen">← 返回大屏</a></div><div class="panel"><div class="empty" style="height:24vh">${esc(cached.error)}</div></div>`;
+  }
+  const p = cached;
+  const href = safeUrl(p.url);
+  const ratioNote = p.peerMedian != null ? `同号中位 ${fmt(p.peerMedian)}${p.ratioToMedian != null ? `（${p.ratioToMedian}x）` : ''}` : '';
+  const badges = [
+    Editorial.groupPill(p.group, p.list),
+    `<span class="b-tag">${kindLabel(p.kind)}</span>`,
+    p.lang ? `<span class="b-tag">${p.lang === 'zh' ? '中文' : p.lang === 'en' ? '英文' : '其他语种'}</span>` : '',
+    p.hasHashtag ? '<span class="b-tag win">含 #标签</span>' : '',
+    p.hasExternalLink ? '<span class="b-tag ai">含外部链接</span>' : '',
+    viralChips(p.viral),
+  ].filter(Boolean).join('');
+  const cards = `<div class="grid g4">${tile('当前浏览', metricText(p.impressions), ratioNote, 'accent-amber')}${tile('互动率', p.engagementRate == null ? '未获取' : `${esc(p.engagementRate)}%`, p.bookmarkPermille == null ? '' : `藏 ${Number(p.bookmarkPermille).toFixed(2)}‰`, 'accent-green')}${tile('赞 / 转 / 评 / 藏', `${metricText(p.likes)} / ${metricText(p.reposts)} / ${metricText(p.replies)} / ${metricText(p.bookmarks)}`, p.deepShare == null ? '' : `深互动 ${p.deepShare}%`, 'accent-indigo')}${tile('发布时间', p.createdAt ? when(p.createdAt) : '未获取', `采样 ${p.snapshots?.length || 0} 次`, 'accent-blue')}</div>`;
+  const mixPanel = renderMixPanel(p, [p]);
+  const snapRows = (p.snapshots || []).slice().reverse().map(s => `<tr>
+    <td>${when(s.at)}</td>
+    <td class="n">${metricCell(s.impressions)}</td>
+    <td class="n">${metricCell(s.likes)}</td>
+    <td class="n">${metricCell(s.reposts)}</td>
+    <td class="n">${metricCell(s.replies)}</td>
+    <td class="n">${metricCell(s.quotes)}</td>
+    <td class="n">${metricCell(s.bookmarks)}</td>
+  </tr>`).join('') || '<tr><td colspan="7"><div class="empty" style="height:10vh">暂无采样记录</div></td></tr>';
+  after = () => Editorial.drawPostCurve(p.snapshots || [], p.peerMedian);
+  return `<div class="h1-row"><div class="h1">${esc(p.displayName)} · 单帖档案</div>${href ? `<a class="btn pri" href="${href}" target="_blank" rel="noopener noreferrer">去 X 查看原帖 ↗</a>` : ''}</div>
+    <div style="display:flex;align-items:center;gap:14px;margin-bottom:12px"><a href="#/posts/${encodeURIComponent(p.handle)}">← 返回 ${esc(p.displayName)}</a><a href="#/screen" style="color:var(--t2)">返回大屏</a></div>
+    <div class="panel" style="margin-bottom:14px">
+      <div style="display:flex;align-items:center;flex-wrap:wrap;gap:6px">${badges}</div>
+      <div class="post-fulltext">${esc(p.text || '（该帖无文本正文）')}</div>
+    </div>
+    ${cards}
+    ${sec('浏览增长走势', '来自历次定时采样快照 · 悬停点位看详情')}
+    <div class="panel"><div class="chartbox" id="c-post-curve"></div></div>
+    ${mixPanel}
+    ${sec('历史采样记录', `${p.snapshots?.length || 0} 次`)}
+    <div class="panel"><div class="tw"><table><thead><tr><th>采样时间</th><th class="n">浏览</th><th class="n">赞</th><th class="n">转</th><th class="n">评</th><th class="n">引用</th><th class="n">收藏</th></tr></thead><tbody>${snapRows}</tbody></table></div></div>`;
 }
 function runLabel(status) {
   if (status === 'ok') return ['published', '完成'];
@@ -236,18 +369,138 @@ function vSystem() {
   const runs = S.runs || [];
   const dead = S.dead || [];
   const conflicts = S.conflicts || [];
+  const kpi = S.kpi || { target: 0, cycleStartDay: 1, actual: 0 };
+  const tg = S.telegram || { enabled: false, hasToken: false, chatId: '' };
+  const ops = S.ops || { running: false, task: '', lastResult: null, lastError: '', env: null };
+  const env = ops.env;
+
+  const cliTileVal = !env ? '未检测' : (!env.installed ? '未安装' : (env.authenticated ? `@${env.username || '已登录'}` : '未登录'));
+  const cliTileSub = !env ? '点击下方体检按钮核验' : (env.version || env.error || '');
+
+  // Twitter CLI 环境体检与分步引导
+  let envBody = '';
+  if (!env) {
+    envBody = `<div class="env-box"><div class="fine" style="margin:0">尚未执行本机 Twitter CLI 环境体检。点击右侧按钮可验证工具安装与 X 只读登录状态。</div></div>`;
+  } else if (env.installed && env.authenticated) {
+    envBody = `<div class="env-box">
+      <div style="display:flex;align-items:center;flex-wrap:wrap;gap:10px">
+        <span class="st-chip published"><i>✓</i>环境就绪</span>
+        <b>当前登录账号：@${esc(env.username || '未知')}</b>
+        ${env.version ? `<span class="b-tag">${esc(env.version)}</span>` : ''}
+        <span class="fine" style="margin:0">最近体检：${when(env.checkedAt)}</span>
+      </div>
+      <div class="fine" style="margin:0">路径：<code>${esc(env.bin)}</code> · 仅执行只读查询命令，绝不自动发帖或互动。</div>
+    </div>`;
+  } else if (!env.installed) {
+    envBody = `<div class="env-box">
+      <div><span class="st-chip failed"><i>✕</i>未检测到 Twitter CLI</span> <span class="fine" style="margin-left:8px">${esc(env.error)}</span></div>
+      <div class="fine" style="margin:0">1. 在终端运行下面任意一条命令安装工具：</div>
+      <div class="env-cmd"><span>pipx install twitter-cli</span><button type="button" data-copy="pipx install twitter-cli">复制</button></div>
+      <div class="env-cmd"><span>uv tool install twitter-cli</span><button type="button" data-copy="uv tool install twitter-cli">复制</button></div>
+      <div class="fine" style="margin:0">2. 安装完后在本机浏览器登录 X，再点击上方「试运行体检」确认就绪。</div>
+    </div>`;
+  } else {
+    envBody = `<div class="env-box">
+      <div><span class="st-chip awaiting_user"><i>!</i>已安装但未登录</span> <span class="b-tag" style="margin-left:6px">${esc(env.version || '')}</span></div>
+      <div class="fine" style="margin:0;color:var(--crit)">${esc(env.error)}</div>
+      <div class="fine" style="margin:0">1. 在本机 Chrome 打开 X 登录你要用于只读采集的账号（建议使用非主力观察号）；<br>2. 登录完成后，点击上方「试运行体检」验证会话是否已生效。</div>
+      <div class="btns"><a class="btn pri" href="https://x.com/login" target="_blank" rel="noopener noreferrer">打开 X 登录页 ↗</a></div>
+    </div>`;
+  }
+
+  const dayOptions = Array.from({ length: 28 }, (_, i) => i + 1)
+    .map(d => `<option value="${d}" ${Number(kpi.cycleStartDay || 1) === d ? 'selected' : ''}>每月 ${d} 号</option>`).join('');
+
+  const opsNote = ops.running
+    ? `<span class="st-chip scheduled"><span class="spin-dot"></span>${esc(ops.task)}中…</span>`
+    : (ops.lastError ? `<span class="st-chip failed"><i>!</i>${esc(ops.lastError)}</span>`
+      : (ops.lastResult ? `<span class="st-chip published"><i>✓</i>${esc(ops.lastResult.summary)}（${when(ops.lastResult.at)}）</span>` : '<span class="fine" style="margin:0">随时可手动触发一次只读采集</span>'));
+
   const runRows = runs.map(run => {
     const [cls, label] = runLabel(run.status);
     const time = run.started_at ? when(run.started_at) : '';
-    return `<div class="prow pl-row"><span class="st-chip ${cls}"><i>${label.slice(0, 1)}</i>${label}</span>${time ? `<span>${time}</span>` : ''}</div>`;
+    const listsText = run.lists ? ` · ${run.lists}` : '';
+    const keptText = run.posts_kept != null ? ` · 入库 ${run.posts_kept} 帖` : '';
+    return `<div class="prow pl-row"><span class="st-chip ${cls}"><i>${label.slice(0, 1)}</i>${label}</span><span>${time}${esc(listsText)}${esc(keptText)}</span>${run.note ? `<span class="d">${esc(run.note)}</span>` : ''}</div>`;
   }).join('') || '<div class="empty" style="height:12vh">还没有运行记录</div>';
   const deadRows = dead.map(account => `<div class="prow pl-row"><span class="st-chip failed"><i>!</i>${esc(deadLabel(account.status))}</span><span>${esc(nameOf(account.handle))} (@${esc(account.handle)})${account.detail ? ` · ${esc(account.detail)}` : ''}</span></div>`).join('') || '<div class="empty" style="height:8vh">没有失效账号</div>';
   const conflictRows = conflicts.length ? conflicts.map(() => '<div class="prow pl-row"><span class="st-chip awaiting_user"><i>!</i>冲突</span></div>').join('') : '<div class="fine">没有冲突副本</div>';
+
+  after = () => {
+    if (!env && !envAutoChecked) {
+      envAutoChecked = true;
+      postJson('/api/ops', { action: 'env_check' }).then(res => {
+        if (S && res.ops) { S.ops = res.ops; if (location.hash === '#/system') render(); }
+      }).catch(() => {});
+    }
+  };
+
+  const quotaVal = quota.dayUsed == null ? '未获取' : (quota.dayLeft == null ? `${fmt(quota.dayUsed)} 次` : `${fmt(quota.dayUsed)} / 剩 ${metricText(quota.dayLeft)}`);
+  const quotaSub = quota.dayLeft == null ? `今日已调用 · 本分钟上限 ${fmt(quota.minuteCap)}` : `本分钟上限 ${fmt(quota.minuteCap)}`;
   return `<div class="h1">系统</div>
     ${healthNotices(S.health || {})}
-    <div class="grid g4">${tile('今日已用', quota.dayUsed == null ? '未获取' : fmt(quota.dayUsed), '', 'accent-blue')}${tile('今日剩余', metricText(quota.dayLeft), '', 'accent-green')}${tile('本分钟剩余', metricText(quota.minuteLeft), `上限 ${fmt(quota.minuteCap)}`, 'accent-indigo')}${tile('失效账号', fmt(dead.length), '', 'accent-amber')}</div>
-    ${sec('最近运行', `${runs.length} 条`)}
-    <div class="panel">${runRows}</div>
+    <div class="grid g4">${tile('守护服务', '运行中', '本机常驻监控', 'accent-green')}${tile('Twitter CLI', esc(cliTileVal), esc(cliTileSub), 'accent-blue')}${tile('今日采集调用', quotaVal, quotaSub, 'accent-indigo')}${tile('Telegram 通知', tg.enabled ? '已启用' : '未启用', tg.hasToken ? '已保存 Token' : '尚未配置', 'accent-amber')}</div>
+
+    ${sec('主动采集与体检', '点击立即执行，无需等定时任务')}
+    <div class="panel">
+      <div class="ops-bar">
+        <button class="btn pri" type="button" data-ops-sync="matrix" ${ops.running ? 'disabled' : ''}>立即采集自有矩阵</button>
+        <button class="btn" type="button" data-ops-sync="benchmark" ${ops.running ? 'disabled' : ''}>立即采集参考对标</button>
+        <button class="btn" type="button" data-ops-sync="search" ${ops.running ? 'disabled' : ''}>立即做搜索体检</button>
+        <button class="btn" type="button" id="ops-env-check">试运行 / 重新体检环境</button>
+      </div>
+      <div>${opsNote}</div>
+    </div>
+
+    ${sec('采集环境与 Twitter CLI 账号引导', '只读采集通道状态')}
+    <div class="panel">${envBody}</div>
+
+    <div class="sys-2col sys-itg">
+      <div class="panel">
+        <div class="ph"><h3>月度曝光 KPI 目标</h3><span class="note">仅统计自有矩阵</span></div>
+        <label class="lab" for="kpi-target">月度曝光目标（例如 3000000 表示 300 万）</label>
+        <input class="inp" id="kpi-target" type="number" min="0" step="10000" value="${kpi.target || ''}" placeholder="输入目标曝光量，填 0 为关闭">
+        <div class="btns" style="margin-top:8px">
+          <button class="btn" type="button" data-kpi-preset="1000000">100 万</button>
+          <button class="btn" type="button" data-kpi-preset="3000000">300 万</button>
+          <button class="btn" type="button" data-kpi-preset="5000000">500 万</button>
+        </div>
+        <label class="lab" for="kpi-start-day">每月起算日</label>
+        <select class="inp" id="kpi-start-day">${dayOptions}</select>
+        <div class="btns"><button class="btn pri" type="button" id="kpi-save">保存 KPI 目标</button></div>
+        <div class="fine">本周期（${esc(kpi.periodStart || '')} ~ ${esc(kpi.periodEnd || '')}）当前自有累计：<b>${fmt(kpi.actual || 0)}</b></div>
+      </div>
+
+      <div class="panel">
+        <div class="ph"><h3>Telegram 通知</h3><span class="note">${tg.enabled ? '✓ 已启用' : '未启用'}</span></div>
+        <label class="swrow" style="margin-top:0"><input class="switch" type="checkbox" id="tg-enabled" ${tg.enabled ? 'checked' : ''}><span>启用新评论 / 爆款起飞 / 异常限流与每日简报推送</span></label>
+        <label class="lab" for="tg-token">Bot Token</label>
+        <input class="inp" id="tg-token" type="password" autocomplete="off" placeholder="${tg.hasToken ? '已保存，留空保留原 Token' : '从 @BotFather 获取的 Bot Token'}">
+        <label class="lab" for="tg-chat">Chat ID</label>
+        <input class="inp" id="tg-chat" value="${esc(tg.chatId || '')}" placeholder="接收消息的个人或群组 Chat ID">
+        <div class="btns">
+          <button class="btn pri" type="button" id="tg-save">保存配置</button>
+          <button class="btn" type="button" id="tg-test">测试发送</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="sys-2col">
+      <div class="panel sys-tasks">
+        <div class="ph"><h3>自动定时任务</h3><span class="note">macOS launchd</span></div>
+        <div class="sys-scroll">
+          <div class="prow"><b>每天 09:35</b><span>自动采集自有矩阵早间档，刷新粉丝与帖子数据</span></div>
+          <div class="prow"><b>每天 10:05</b><span>自动采集参考对标号日档</span></div>
+          <div class="prow"><b>每天 21:35</b><span>自动采集自有矩阵晚间档，并在 21:00 后自动附发每日 Telegram 简报</span></div>
+          <div class="prow"><b>每 1 分钟</b><span>服务端自动核对名单变更与每日数据库增量备份</span></div>
+        </div>
+      </div>
+      <div class="panel sys-feed">
+        <div class="ph"><h3>最近采集动态</h3><span class="note">${runs.length} 条</span></div>
+        <div class="sys-scroll">${runRows}</div>
+      </div>
+    </div>
+
     ${sec('失效账号', `${dead.length} 个`)}
     <div class="panel">${deadRows}</div>
     ${sec('冲突副本', conflicts.length ? `${conflicts.length} 份` : '没有')}
@@ -255,32 +508,47 @@ function vSystem() {
 }
 
 function render() {
-  const hash = location.hash || '#/matrix';
+  const hash = location.hash || '#/screen';
   const parts = hash.slice(2).split('/');
-  const key = parts[0] || 'matrix';
-  const views = { matrix: vMatrix, traffic: vTraffic, watchlist: vWatchlist, system: vSystem, posts: () => vPosts(parts[1] ? decodeURIComponent(parts[1]) : '') };
-  const view = views[key] || vMatrix;
+  const key = parts[0] || 'screen';
+  const views = {
+    screen: vScreen,
+    matrix: vMatrix,
+    traffic: vTraffic,
+    calendar: vCalendar,
+    watchlist: vWatchlist,
+    system: vSystem,
+    posts: () => vPosts(parts[1] ? decodeURIComponent(parts[1]) : ''),
+    post: () => vPostDetail(parts[1] ? decodeURIComponent(parts[1]) : ''),
+  };
+  const view = views[key] || vScreen;
+  const navActive = key === 'posts' || key === 'post' ? 'matrix' : (views[key] ? key : 'screen');
   after = () => {};
-  $('#app').innerHTML = topbar(S, key === 'posts' ? 'matrix' : (views[key] ? key : 'matrix')) + view();
+  $('#app').innerHTML = topbar(S, navActive) + view();
   after();
 }
 function syncProbePoll() {
-  const hasChecking = (S?.watchlist || []).some(item => item.status === 'checking');
-  if (hasChecking && !probePollTimer) {
+  const needPoll = (S?.watchlist || []).some(item => item.status === 'checking') || Boolean(S?.ops?.running);
+  if (needPoll && !probePollTimer) {
     probePollTimer = setInterval(() => {
       if (document.hidden) return;
       const ae = document.activeElement;
-      if (ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName) && ae.id?.startsWith('wl-')) return;
+      if (ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName) && /^(wl|kpi|tg)-/.test(ae.id || '')) return;
       load();
     }, 2000);
-  } else if (!hasChecking && probePollTimer) {
+  } else if (!needPoll && probePollTimer) {
     clearInterval(probePollTimer);
     probePollTimer = null;
   }
 }
+let lastRunSig = '';
 async function load() {
   try {
-    S = await api('/api/status');
+    const next = await api('/api/status');
+    const sig = `${next.runs?.[0]?.run_id || ''}|${next.ops?.finishedAt || ''}`;
+    if (lastRunSig && sig !== lastRunSig) postCache.clear();
+    lastRunSig = sig;
+    S = next;
     render();
     syncProbePoll();
   } catch (error) {
@@ -288,6 +556,93 @@ async function load() {
   }
 }
 document.addEventListener('click', async (event) => {
+  const cardLink = event.target.closest('[data-card-href]');
+  if (cardLink && !event.target.closest('a,button,.anom-chip')) {
+    location.hash = cardLink.dataset.cardHref;
+    return;
+  }
+  const calScopeTab = event.target.closest('[data-cal-scope]');
+  if (calScopeTab) {
+    calScope = calScopeTab.dataset.calScope;
+    render();
+    return;
+  }
+  const calDayEl = event.target.closest('[data-cal-day]');
+  if (calDayEl) {
+    calSelectedDay = calDayEl.dataset.calDay;
+    render();
+    return;
+  }
+  const kpiPreset = event.target.closest('[data-kpi-preset]');
+  if (kpiPreset) {
+    const inp = $('#kpi-target');
+    if (inp) inp.value = kpiPreset.dataset.kpiPreset;
+    return;
+  }
+  if (event.target.id === 'kpi-save') {
+    event.target.disabled = true;
+    try {
+      await postJson('/api/kpi', {
+        monthlyImpressionsTarget: Number($('#kpi-target').value || 0),
+        cycleStartDay: Number($('#kpi-start-day').value || 1),
+      });
+      toast('月度 KPI 目标已保存');
+      await load();
+    } catch (error) { toast(error.message); }
+    finally { if (event.target.isConnected) event.target.disabled = false; }
+    return;
+  }
+  if (event.target.id === 'tg-save') {
+    event.target.disabled = true;
+    try {
+      await postJson('/api/telegram', {
+        enabled: $('#tg-enabled').checked,
+        botToken: $('#tg-token').value,
+        chatId: $('#tg-chat').value,
+      });
+      toast('Telegram 配置已保存');
+      await load();
+    } catch (error) { toast(error.message); }
+    finally { if (event.target.isConnected) event.target.disabled = false; }
+    return;
+  }
+  if (event.target.id === 'tg-test') {
+    event.target.disabled = true;
+    try {
+      await postJson('/api/telegram', { action: 'test' });
+      toast('测试消息已发送到 Telegram');
+    } catch (error) { toast(error.message); }
+    finally { if (event.target.isConnected) event.target.disabled = false; }
+    return;
+  }
+  if (event.target.id === 'ops-env-check') {
+    event.target.disabled = true;
+    try {
+      const res = await postJson('/api/ops', { action: 'env_check' });
+      if (S && res.ops) S.ops = res.ops;
+      toast(res.env?.authenticated ? `环境就绪：@${res.env.username}` : (res.env?.error || '体检完成'));
+      render();
+    } catch (error) { toast(error.message); }
+    finally { if (event.target.isConnected) event.target.disabled = false; }
+    return;
+  }
+  const syncBtn = event.target.closest('[data-ops-sync]');
+  if (syncBtn) {
+    syncBtn.disabled = true;
+    try {
+      await postJson('/api/ops', { action: 'sync', scope: syncBtn.dataset.opsSync });
+      toast('已启动后台采集任务');
+      await load();
+    } catch (error) { toast(error.message); }
+    finally { if (syncBtn.isConnected) syncBtn.disabled = false; }
+    return;
+  }
+  const copyBtn = event.target.closest('[data-copy]');
+  if (copyBtn) {
+    try { await navigator.clipboard.writeText(copyBtn.dataset.copy); toast('已复制到剪贴板'); }
+    catch { toast('请手动选中复制'); }
+    return;
+  }
   const rangeTab = event.target.closest('[data-matrix-range]');
   if (rangeTab) {
     matrixRange = rangeTab.dataset.matrixRange;
