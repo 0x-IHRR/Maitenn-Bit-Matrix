@@ -358,34 +358,40 @@ function vWatchlist() {
     const isOff = row.status === 'paused' || row.status === 'archived';
     const curLife = row.status === 'warming' ? 'warming' : (row.status === 'paused' ? 'paused' : (row.status === 'archived' ? 'archived' : 'active'));
     const canRetry = row.status !== 'checking' && row.status !== 'ok' && row.status !== 'warming' && !isOff;
-    const lifeSelect = `<select class="inp" style="width:auto;min-width:92px;padding:5px 10px;font-size:12.5px;border-radius:999px" data-lifecycle="${esc(row.handle)}" aria-label="账号阶段">
+    const lifeSelect = `<select class="inp wl-life-sel" data-lifecycle="${esc(row.handle)}" aria-label="账号阶段">
       <option value="active" ${curLife === 'active' ? 'selected' : ''}>运营中</option>
       <option value="warming" ${curLife === 'warming' ? 'selected' : ''}>养号中</option>
       <option value="paused" ${curLife === 'paused' ? 'selected' : ''}>暂搁</option>
       <option value="archived" ${curLife === 'archived' ? 'selected' : ''}>已归档</option>
     </select>`;
-    const actions = `<div class="btns" style="justify-content:flex-end;gap:8px;margin-top:0">${canRetry ? `<button class="btn" type="button" data-probe="${esc(row.handle)}">${row.status === 'pending' ? '检测' : '重试'}</button>` : ''}<button class="btn" type="button" data-remove="${esc(row.handle)}">移出</button></div>`;
-    const noteCell = `<button class="note-btn ${row.note ? '' : 'empty-note'}" type="button" data-edit-note="${esc(row.handle)}" data-cur-note="${esc(row.note || '')}" title="点击编辑备注">${row.note ? esc(row.note) : '+ 添加备注'}</button>`;
+    const typeSelect = `<select class="wl-type-sel ${row.list === 'benchmark' ? 'is-bench' : 'is-matrix'}" data-edit-list="${esc(row.handle)}" aria-label="切换账号类型" title="点击切换矩阵 / 对标">
+      <option value="matrix" ${row.list !== 'benchmark' ? 'selected' : ''}>矩阵</option>
+      <option value="benchmark" ${row.list === 'benchmark' ? 'selected' : ''}>对标</option>
+    </select>`;
+    const groupBtn = `<button class="wl-grp-btn" type="button" data-edit-group="${esc(row.handle)}" data-cur-group="${esc(row.group || '')}" data-cur-list="${esc(row.list || 'matrix')}" title="点击修改分组">${Editorial.groupPill(row.group, row.list)}</button>`;
+    const nameBtn = `<button class="note-btn ${row.display_name ? '' : 'empty-note'}" type="button" data-edit-name="${esc(row.handle)}" data-cur-name="${esc(row.display_name || '')}" title="点击修改名称" style="max-width:100%">${row.display_name ? esc(row.display_name) : '+ 设置名称'}</button>`;
+    const actions = `<div class="btns" style="justify-content:flex-end;gap:6px;margin-top:0">${canRetry ? `<button class="btn" type="button" data-probe="${esc(row.handle)}" style="padding:5px 12px;font-size:12.5px">${row.status === 'pending' ? '检测' : '重试'}</button>` : ''}<button class="btn" type="button" data-remove="${esc(row.handle)}" style="padding:5px 12px;font-size:12.5px">移出</button></div>`;
+    const noteCell = `<button class="note-btn ${row.note ? '' : 'empty-note'}" type="button" data-edit-note="${esc(row.handle)}" data-cur-note="${esc(row.note || '')}" title="点击编辑备注" style="max-width:100%">${row.note ? esc(row.note) : '+ 添加备注'}</button>`;
     return `<tr>
-      <td><a href="#/posts/${encodeURIComponent(row.handle)}"><b>${esc(row.display_name || `@${row.handle}`)}</b></a><div class="fine">@${esc(row.handle)}</div></td>
-      <td>${row.list === 'benchmark' ? '<span class="grp-pill grp-bench">对标</span>' : '<span class="grp-pill grp-drama">矩阵</span>'}</td>
-      <td>${Editorial.groupPill(row.group, row.list)}</td>
-      <td>${esc(row.display_name) || '–'}</td>
-      <td><label class="swrow" style="margin:0"><input class="switch" type="checkbox" data-enable="${esc(row.handle)}" ${row.enabled ? 'checked' : ''}><span>${row.enabled ? (row.status === 'warming' ? '养号中' : '启用') : (row.status === 'archived' ? '已归档' : (row.status === 'paused' ? '已暂搁' : '停用'))}</span></label></td>
-      <td>${noteCell}</td>
-      <td>${watchChip(row)}</td>
-      <td style="padding-right:16px">${lifeSelect}</td>
-      <td style="text-align:right">${actions}</td>
+      <td class="col-acct"><a href="#/posts/${encodeURIComponent(row.handle)}"><b>${esc(row.display_name || `@${row.handle}`)}</b></a><div class="fine">@${esc(row.handle)}</div></td>
+      <td class="col-type">${typeSelect}</td>
+      <td class="col-grp">${groupBtn}</td>
+      <td class="col-name">${nameBtn}</td>
+      <td class="col-sw"><label class="swrow"><input class="switch" type="checkbox" data-enable="${esc(row.handle)}" ${row.enabled ? 'checked' : ''}><span>${row.enabled ? (row.status === 'warming' ? '养号中' : '启用') : (row.status === 'archived' ? '已归档' : (row.status === 'paused' ? '已暂搁' : '停用'))}</span></label></td>
+      <td class="col-note">${noteCell}</td>
+      <td class="col-st">${watchChip(row)}</td>
+      <td class="col-life">${lifeSelect}</td>
+      <td class="col-act">${actions}</td>
     </tr>`;
   }).join('') || '<tr><td colspan="9"><div class="site-off empty" style="height:24vh">还没有观察账号。</div></td></tr>';
 
   const removedBody = removedRows.map(row => `<tr>
-      <td><a href="#/posts/${encodeURIComponent(row.handle)}"><b>${esc(row.display_name || `@${row.handle}`)}</b></a><div class="fine">@${esc(row.handle)}</div></td>
-      <td>${row.list === 'benchmark' ? '<span class="grp-pill grp-bench">对标</span>' : '<span class="grp-pill grp-drama">矩阵</span>'}</td>
-      <td>${Editorial.groupPill(row.group, row.list)}</td>
-      <td style="color:var(--t2)">${esc(row.note) || '–'}</td>
-      <td>${watchChip(row)}</td>
-      <td style="text-align:right"><button class="btn" type="button" data-restore-removed="${esc(row.handle)}" data-restore-list="${esc(row.list || 'matrix')}" data-restore-group="${esc(row.group || '')}" data-restore-name="${esc(row.display_name || '')}" data-restore-note="${esc(row.note || '')}">恢复监控</button></td>
+      <td class="col-acct"><a href="#/posts/${encodeURIComponent(row.handle)}"><b>${esc(row.display_name || `@${row.handle}`)}</b></a><div class="fine">@${esc(row.handle)}</div></td>
+      <td class="col-type">${row.list === 'benchmark' ? '<span class="grp-pill grp-bench">对标</span>' : '<span class="grp-pill grp-drama">矩阵</span>'}</td>
+      <td class="col-grp">${Editorial.groupPill(row.group, row.list)}</td>
+      <td class="col-note" style="color:var(--t2)">${esc(row.note) || '–'}</td>
+      <td class="col-st">${watchChip(row)}</td>
+      <td class="col-act"><button class="btn" type="button" data-restore-removed="${esc(row.handle)}" data-restore-list="${esc(row.list || 'matrix')}" data-restore-group="${esc(row.group || '')}" data-restore-name="${esc(row.display_name || '')}" data-restore-note="${esc(row.note || '')}" style="padding:5px 12px;font-size:12.5px">恢复监控</button></td>
     </tr>`).join('');
   const removedFold = removedRows.length
     ? `<details class="panel bench-fold" id="removed-fold" ${removedOpen ? 'open' : ''}>
@@ -399,7 +405,7 @@ function vWatchlist() {
           </div>
         </summary>
         <div class="bench-fold-body">
-          <div class="tw"><table><thead><tr><th>账号</th><th>名单</th><th>分组</th><th>备注</th><th>状态</th><th style="text-align:right">操作</th></tr></thead><tbody>${removedBody}</tbody></table></div>
+          <div class="tw"><table class="wl-tbl wl-tbl-removed"><thead><tr><th class="col-acct">账号</th><th class="col-type">类型</th><th class="col-grp">分组</th><th class="col-note">备注</th><th class="col-st">状态</th><th class="col-act">操作</th></tr></thead><tbody>${removedBody}</tbody></table></div>
         </div>
       </details>`
     : '';
@@ -408,9 +414,8 @@ function vWatchlist() {
     const fold = $('#removed-fold');
     if (fold) fold.addEventListener('toggle', () => { removedOpen = fold.open; });
   };
-  const headerNote = `${active} 个监控`;
-  return `${sec('账号', headerNote)}
-    <div class="panel"><div class="tw"><table><thead><tr><th>账号</th><th>类型</th><th>分组</th><th>名称</th><th>启用</th><th>备注</th><th>状态</th><th>阶段</th><th style="text-align:right">操作</th></tr></thead><tbody>${body}</tbody></table></div></div>
+  return `<div class="wl-top-bar"><span>点击类型、分组、名称或备注可直接修改</span><span class="wl-count">${active} 个监控</span></div>
+    <div class="panel"><div class="tw"><table class="wl-tbl"><thead><tr><th class="col-acct">账号</th><th class="col-type">类型</th><th class="col-grp">分组</th><th class="col-name">名称</th><th class="col-sw">启用</th><th class="col-note">备注</th><th class="col-st">状态</th><th class="col-life">阶段</th><th class="col-act">操作</th></tr></thead><tbody>${body}</tbody></table></div></div>
     ${removedFold}
     ${sec('添加账号', '添加后自动后台检测状态')}
     <div class="panel">
@@ -1195,6 +1200,33 @@ document.addEventListener('click', async (event) => {
     } catch (error) { toast(error.message); }
     return;
   }
+  const editGroupBtn = event.target.closest('[data-edit-group]');
+  if (editGroupBtn) {
+    const handle = editGroupBtn.dataset.editGroup;
+    const cur = editGroupBtn.dataset.curGroup || '';
+    const isBench = editGroupBtn.dataset.curList === 'benchmark';
+    const nextGroup = prompt(`修改 @${handle} 的分组（如：${isBench ? '对标 / 短剧对标 / 真人对标' : '短剧 / 真人'}）：`, cur || (isBench ? '对标' : ''));
+    if (nextGroup === null || nextGroup.trim() === cur.trim()) return;
+    try {
+      await postWatch({ action: 'meta', handle, group: nextGroup.trim() });
+      toast('分组已更新');
+      await load();
+    } catch (error) { toast(error.message); }
+    return;
+  }
+  const editNameBtn = event.target.closest('[data-edit-name]');
+  if (editNameBtn) {
+    const handle = editNameBtn.dataset.editName;
+    const cur = editNameBtn.dataset.curName || '';
+    const nextName = prompt(`修改 @${handle} 的名称（留空则显示 @handle）：`, cur);
+    if (nextName === null || nextName.trim() === cur.trim()) return;
+    try {
+      await postWatch({ action: 'meta', handle, display_name: nextName.trim() });
+      toast('名称已更新');
+      await load();
+    } catch (error) { toast(error.message); }
+    return;
+  }
   if (event.target.id === 'cal-prev') {
     calMonth = shiftMonth(calMonth || shanghaiYmd(new Date()).slice(0, 7), -1);
     calSelectedDay = '';
@@ -1604,6 +1636,20 @@ document.addEventListener('change', async (event) => {
       toast(error.message);
       input.checked = !input.checked;
       input.disabled = false;
+    }
+    return;
+  }
+  if (input.matches?.('[data-edit-list]')) {
+    const handle = input.dataset.editList;
+    const list = input.value;
+    input.disabled = true;
+    try {
+      await postWatch({ action: 'meta', handle, list });
+      toast(list === 'benchmark' ? '已切换为「对标」' : '已切换为「矩阵」');
+      await load();
+    } catch (error) {
+      toast(error.message);
+      render();
     }
     return;
   }

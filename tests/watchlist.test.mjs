@@ -219,3 +219,28 @@ test('接口可以添加名单', async () => {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('已添加账号支持在线修改类型、分组与名称并同步导出 CSV', () => {
+  const dir = tempDir();
+  const db = openDatabase(path.join(dir, 'monitor.db'));
+  try {
+    addAccount(db, dir, { handle: 'AlphaEdit', list: 'matrix', group: '短剧', display_name: '原名称' });
+    const r1 = applyWatchAction(db, dir, { action: 'meta', handle: 'alphaedit', list: 'benchmark' });
+    assert.equal(r1.list, 'benchmark');
+    assert.equal(r1.group, '对标');
+    const r2 = applyWatchAction(db, dir, { action: 'meta', handle: 'AlphaEdit', group: '头部对标', display_name: '新名称' });
+    assert.equal(r2.group, '头部对标');
+    assert.equal(r2.display_name, '新名称');
+    const r3 = applyWatchAction(db, dir, { action: 'meta', handle: 'AlphaEdit', list: 'matrix' });
+    assert.equal(r3.list, 'matrix');
+    assert.equal(r3.group, '头部对标');
+    applyWatchAction(db, dir, { action: 'meta', handle: 'AlphaEdit', list: 'benchmark' });
+    const r4 = applyWatchAction(db, dir, { action: 'meta', handle: 'AlphaEdit', list: 'matrix' });
+    assert.equal(r4.group, '');
+    assert.match(fs.readFileSync(path.join(dir, 'watchlist.csv'), 'utf8'), /AlphaEdit,matrix,,新名称,1,/);
+    assert.equal(db.prepare(`SELECT COUNT(*) AS n FROM watchlist_log WHERE handle='AlphaEdit' AND action='meta'`).get().n, 5);
+    assert.throws(() => applyWatchAction(db, dir, { action: 'meta', handle: 'AlphaEdit', list: 'invalid' }), /矩阵账号或对标账号/);
+    removeAccount(db, dir, 'AlphaEdit', { confirm: true });
+    assert.throws(() => applyWatchAction(db, dir, { action: 'meta', handle: 'AlphaEdit', group: '真人' }), /没有这个账号/);
+  } finally { db.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
