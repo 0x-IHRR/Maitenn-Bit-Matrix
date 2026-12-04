@@ -142,8 +142,19 @@ function drawLines(el, series) {
   document.addEventListener('mousemove', (e) => {
     const t = e.target.closest && e.target.closest('[data-tip]');
     if (!t || !t.dataset.tip) { hideTip(); return; }
-    tip.textContent = t.dataset.tip;
-    tip.style.display = 'block';
+    const raw = t.dataset.tip;
+    if (tip.dataset.last !== raw) {
+      tip.dataset.last = raw;
+      const lines = raw.split('\n').filter(l => l.length > 0);
+      tip.classList.toggle('single', lines.length <= 1);
+      tip.replaceChildren(...lines.map(line => {
+        const row = document.createElement('div');
+        row.className = 'tip-ln';
+        row.textContent = line;
+        return row;
+      }));
+    }
+    tip.style.display = 'flex';
     const w = tip.offsetWidth, h = tip.offsetHeight;
     const left = Math.max(8, Math.min(innerWidth - w - 10, e.clientX + 14));
     const top = e.clientY - h - 14 >= 8 ? e.clientY - h - 14 : Math.min(innerHeight - h - 10, e.clientY + 16);

@@ -971,10 +971,10 @@ function vSystem() {
       </div>
     </div>
 
-    <div class="sys-2col" style="margin-top:14px">
-      <div class="panel"><div class="ph"><h3>失效账号</h3><span class="note">${dead.length} 个</span></div>${deadRows}</div>
-      <div class="panel"><div class="ph"><h3>冲突副本</h3><span class="note">${conflicts.length ? `${conflicts.length} 份` : '没有'}</span></div>${conflictRows}</div>
-    </div>
+    ${dead.length || conflicts.length ? `<div class="sys-2col" style="margin-top:14px">
+      ${dead.length ? `<div class="panel"><div class="ph"><h3>失效账号</h3><span class="note">${dead.length} 个</span></div>${deadRows}</div>` : ''}
+      ${conflicts.length ? `<div class="panel"><div class="ph"><h3>冲突副本</h3><span class="note">${conflicts.length} 份</span></div>${conflictRows}</div>` : ''}
+    </div>` : ''}
 
     ${sec('故障排查与诊断日志', '自动脱敏（抹除密钥、Token 与本机用户名），遇到异常可一键复制或下载发给开发者复现')}
     <div class="panel" style="flex-direction:row;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px">
