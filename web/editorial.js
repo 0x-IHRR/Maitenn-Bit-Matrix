@@ -255,7 +255,7 @@
       <td class="n">${marked(row.followers, row)}</td>
       ${showGrowth ? `<td class="n">${row.growth == null ? marked(null, row) : delta(row.growth)}</td>` : ''}
       <td class="n">${marked(row.posts, row)}</td>
-      <td class="n col-imp"><span class="num-mom"><span>${marked(row.impressions, row)}</span>${impMom}</span></td>
+      <td class="n col-imp"><span class="num-mom"><span class="num-v">${marked(row.impressions, row)}</span><span class="mom-slot">${impMom}</span></span></td>
       <td class="n">${marked(row.engagementRate, row, row.engagementRate == null ? '' : '%')}</td>
       <td class="n">${permilleText(row.bookmarkPermille)}</td>
       <td class="n">${num(row.deepShare, '%')}</td>
@@ -273,7 +273,7 @@
       <td class="n">${num(sum.followers)}</td>
       ${showGrowth ? `<td class="n">${delta(sum.growth)}</td>` : ''}
       <td class="n">${num(sum.posts)}</td>
-      <td class="n col-imp"><span class="num-mom"><span>${num(sum.impressions)}</span>${sumMom}</span></td>
+      <td class="n col-imp"><span class="num-mom"><span class="num-v">${num(sum.impressions)}</span><span class="mom-slot">${sumMom}</span></span></td>
       <td class="n">${num(sum.engagementRate, '%')}</td>
       <td class="n">${permilleText(sum.bookmarkPermille)}</td>
       <td class="n">${num(sum.deepShare, '%')}</td>
@@ -286,7 +286,7 @@
     const hDeep = thHelp('深互动', '深互动占比 = (转 + 评 + 引用 + 藏) ÷ 总互动 × 100%\n剔除轻量点赞后，反映帖子引发讨论、转发和收藏的深度粘性');
     const hTag = thHelp('#标签', '带 # 话题标签的帖子占比\n适量精准标签有助冷启动归类，但堆砌过多或敏感标签易降权');
     const hViral = thHelp('爆款', '高曝光爆款帖统计\n统计单帖曝光达 20 万以上的高传播帖子数（可在单帖页查看同号倍数）');
-    return `<div class="tw"><table><thead><tr><th>账号</th>${idHead}<th>分组</th>${noteHead}<th class="n">粉丝</th>${growthHead}<th class="n">${label}发帖</th><th class="n col-imp">${label}浏览</th><th class="n">${hRate}</th><th class="n">${hBm}</th><th class="n">${hDeep}</th><th class="n">${hTag}</th><th>${hViral}</th><th>状态/异常</th></tr></thead><tbody>${body}</tbody>${foot}</table></div>`;
+    return `<div class="tw"><table><thead><tr><th>账号</th>${idHead}<th>分组</th>${noteHead}<th class="n">粉丝</th>${growthHead}<th class="n">${label}发帖</th><th class="n col-imp"><span class="num-mom"><span class="num-v">${label}浏览</span><span class="mom-slot"></span></span></th><th class="n">${hRate}</th><th class="n">${hBm}</th><th class="n">${hDeep}</th><th class="n">${hTag}</th><th>${hViral}</th><th>状态/异常</th></tr></thead><tbody>${body}</tbody>${foot}</table></div>`;
   }
   function matrix(O, opts = {}) {
     const range = opts.range || '7d';

@@ -284,7 +284,7 @@ function vTraffic() {
       <td class="n">${metricCell(row.followers)}</td>
       <td class="n">${growthCell(row.growth)}</td>
       <td class="n">${postCell}</td>
-      <td class="n col-imp"><span class="num-mom"><span>${metricCell(row.impressions)}</span>${rowMomPill(row.compare)}</span></td>
+      <td class="n col-imp"><span class="num-mom"><span class="num-v">${metricCell(row.impressions)}</span><span class="mom-slot">${rowMomPill(row.compare)}</span></span></td>
       <td class="n">${row.engagementRate == null ? '<span style="color:var(--t3)">–</span>' : `${esc(row.engagementRate)}%`}</td>
       <td>${topCell}</td>
       <td>${viralChips({ absolute: row.viralAbsolute, relative: row.viralRelative })}</td>
@@ -301,7 +301,7 @@ function vTraffic() {
     <div class="grid g4">${tile('活跃 / 失效', `${fmt(report.accountsOnline)} / ${fmt(report.accountsDead)}`, `<span class="mpill">共 ${rows.length} 个矩阵号</span>`, 'accent-blue')}${tile(`${reportName(report.kind)}发帖`, fmt(report.posts), postSub, 'accent-indigo')}${tile(`${reportName(report.kind)}浏览`, metricText(report.impressions), impSub, 'accent-amber')}${fourthCard}</div>
     ${sec(`${reportName(report.kind)}明细`, viralChips({ absolute: report.viralAbsolute, relative: report.viralRelative }) || '按本周期浏览量降序')}
     <div class="panel">
-      <div class="tw"><table><thead><tr><th>账号</th><th>分组</th><th class="n">粉丝</th><th class="n">涨粉</th><th class="n">发帖</th><th class="n col-imp">浏览</th><th class="n">互动率</th><th>最高曝光帖</th><th>爆款</th>${medianHead}</tr></thead><tbody>${body}</tbody></table></div>
+      <div class="tw"><table><thead><tr><th>账号</th><th>分组</th><th class="n">粉丝</th><th class="n">涨粉</th><th class="n">发帖</th><th class="n col-imp"><span class="num-mom"><span class="num-v">浏览</span><span class="mom-slot"></span></span></th><th class="n">互动率</th><th>最高曝光帖</th><th>爆款</th>${medianHead}</tr></thead><tbody>${body}</tbody></table></div>
       ${medianNote}
     </div>`;
 }
