@@ -188,7 +188,7 @@
     }));
     return {
       range,
-      label: range === '1d' ? '当天' : range === '30d' ? '近 30 天' : '近 7 天',
+      label: range === '1d' ? '今天' : range === '14d' ? '近 14 天' : range === '30d' ? '近 30 天' : '近 7 天',
       rows,
       summary: {
         accounts: rows.length,
@@ -328,7 +328,7 @@
     const anomGuidePill = `<span class="st-chip awaiting_user anom-chip algo-pill" tabindex="0" data-tip-title="异常标签说明" data-tip-badge="打标规则" data-tip-level="idle" data-tip-lines="${esc(JSON.stringify(ANOMALY_GUIDE_LINES))}"><i>?</i>异常标签说明</span>`;
     const algoPill = `<span class="st-chip scheduled anom-chip algo-pill" tabindex="0" data-tip-title="X 推荐算法参考权重" data-tip-badge="参考分值" data-tip-level="idle" data-tip-lines="${esc(JSON.stringify(ALGO_WEIGHT_LINES))}"><i>i</i>算法权重参考</span>`;
     const briefingHtml = renderBriefing(O.briefing);
-    const tabs = `<div class="ctabs" style="margin:0">${[['1d', '当天'], ['7d', '近 7 天'], ['14d', '近 14 天'], ['30d', '近 30 天']].map(([key, text]) => `<button class="ct ${range === key ? 'on' : ''}" type="button" data-matrix-range="${key}">${text}</button>`).join('')}</div>`;
+    const tabs = `<div class="ctabs" style="margin:0">${[['1d', '今天'], ['7d', '近 7 天'], ['14d', '近 14 天'], ['30d', '近 30 天']].map(([key, text]) => `<button class="ct ${range === key ? 'on' : ''}" type="button" data-matrix-range="${key}">${text}</button>`).join('')}</div>`;
     const controls = `<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:6px">${tabs}<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">${anomGuidePill}${algoPill}</div></div>`;
     // 按曝光加权汇总各赛道表现，收进表格底部作为清爽脚注（不夹在顶部与表格之间）
     const trackMap = new Map();
@@ -1075,7 +1075,7 @@
       ? `<span class="fresh-pill" data-tip="${esc(freshTip)}"><span class="spin-dot" style="width:11px;height:11px"></span><span>${esc(freshText)}</span></span>`
       : `<span class="fresh-pill" data-tip="${esc(freshTip)}"><i class="fresh-dot ${freshCls}"></i><span>${esc(freshText)}</span></span>`;
     const refreshBtn = `<button class="btn" type="button" data-ops-sync="matrix" ${isSyncing ? 'disabled' : ''} style="padding:4px 12px;font-size:12px">${isSyncing ? '采集中…' : '↻ 刷新数据'}</button>`;
-    const rangeTabs = `<div class="ctabs" style="margin:0">${[['1d', '当天'], ['7d', '近 7 天'], ['14d', '近 14 天'], ['30d', '近 30 天']].map(([k, t]) => `<button class="ct ${range === k ? 'on' : ''}" type="button" data-screen-range="${k}">${t}</button>`).join('')}</div>`;
+    const rangeTabs = `<div class="ctabs" style="margin:0">${[['1d', '今天'], ['7d', '近 7 天'], ['14d', '近 14 天'], ['30d', '近 30 天']].map(([k, t]) => `<button class="ct ${range === k ? 'on' : ''}" type="button" data-screen-range="${k}">${t}</button>`).join('')}</div>`;
     const rangeBar = `<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin:0 0 12px">${rangeTabs}<div class="fresh-bar">${freshIndicator}${refreshBtn}</div></div>`;
 
     const ratePills = [
