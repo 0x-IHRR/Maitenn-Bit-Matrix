@@ -57,8 +57,10 @@ test('代码里没有发帖或互动调用', () => {
   assert.match(app, /postJson\(\s*['"]\/api\/watchlist['"]/);
   // 确保前端调用的所有本机 POST 端点均在批准的管理白名单内
   const postPaths = [...app.matchAll(/postJson\(\s*['"]([^'"]+)['"]/g)].map(m => m[1]);
-  const allowedPosts = new Set(['/api/watchlist', '/api/kpi', '/api/telegram', '/api/ops', '/api/ai']);
+  const allowedPosts = new Set(['/api/watchlist', '/api/kpi', '/api/telegram', '/api/ops', '/api/ai', '/api/reminders']);
   for (const p of postPaths) assert.equal(allowedPosts.has(p), true, `未批准的 POST 端点：${p}`);
+  // 隐私脱敏防回归：源码中不得硬编码个人 GitHub 仓库地址
+  assert.doesNotMatch(app, /0x-IHRR|Maitenn-Bit-Matrix/i);
   const server = fs.readFileSync(path.join(root, 'server.mjs'), 'utf8');
   assert.doesNotMatch(server, /import[^;]*access\.mjs/);
   assert.equal(fs.existsSync(path.join(root, 'src/access.mjs')), true);

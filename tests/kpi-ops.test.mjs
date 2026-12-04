@@ -6,7 +6,12 @@ import test from 'node:test';
 import { openDatabase } from '../lib/db.mjs';
 import { computeKpiProgress, kpiPeriodWindow, readKpiConfig, writeKpiConfig } from '../lib/kpi.mjs';
 import { generateAiBriefing, readAiConfig, writeAiConfig } from '../lib/ai-briefing.mjs';
-import { inspectTwitterEnv, loadPostDetail } from '../lib/ops.mjs';
+import { detectAnomalies } from '../lib/insights.mjs';
+import { loadMatrixBundle, loadPausedAccounts } from '../lib/matrix-query.mjs';
+import { writeTelegramConfig } from '../lib/notify.mjs';
+import { getAutostartStatus, inspectTwitterEnv, loadPostDetail, setAutostart } from '../lib/ops.mjs';
+import { applyReminderAction, dispatchDueRemindersToTelegram, evaluateReminders } from '../lib/reminders.mjs';
+import { pauseAccount, resumeAccount } from '../lib/watchlist.mjs';
 import { startServer } from '../server.mjs';
 
 function tempDir() {
@@ -245,6 +250,103 @@ test('第 3 期独立 AI API 配置、安全不回显 Key 与生成大白话运�
     assert.equal(direct.headline, '本地模型结论');
   } finally {
     await new Promise(resolve => started.server.close(resolve));
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('账号暂搁/恢复保留历史数据但不计入主盘与 KPI，且 4 维异常归因线索有效', () => {
+  const dir = tempDir();
+  const db = openDatabase(path.join(dir, 'monitor.db'));
+  try {
+    const now = new Date('2026-12-04T04:00:00Z');
+    db.prepare(`INSERT INTO watchlist (handle, list, "group", display_name, enabled, status, last_ok_at, updated_at, updated_by) VALUES ('m1', 'matrix', '短剧', '越界短剧', 1, 'ok', ?, ?, 'test')`).run(now.toISOString(), now.toISOString());
+    db.prepare(`INSERT INTO watchlist (handle, list, "group", display_name, enabled, status, last_ok_at, updated_at, updated_by) VALUES ('m2', 'matrix', '真人', '暂搁测试号', 1, 'ok', ?, ?, 'test')`).run(now.toISOString(), now.toISOString());
+    db.prepare(`INSERT INTO posts (post_id, handle, kind, created_at, text, url, first_seen, last_fetched) VALUES ('p1','m1','original','2026-12-02T01:00:00Z','主号帖','https://x.com/m1/status/1',?,?)`).run(now.toISOString(), now.toISOString());
+    db.prepare(`INSERT INTO posts (post_id, handle, kind, created_at, text, url, first_seen, last_fetched) VALUES ('p2','m2','original','2026-12-02T02:00:00Z','暂搁帖','https://x.com/m2/status/2',?,?)`).run(now.toISOString(), now.toISOString());
+    db.prepare(`INSERT INTO post_snapshots (post_id, run_id, source, fetched_at, impressions, likes) VALUES ('p1','r1','A',?,1000,10)`).run(now.toISOString());
+    db.prepare(`INSERT INTO post_snapshots (post_id, run_id, source, fetched_at, impressions, likes) VALUES ('p2','r1','A',?,2000,20)`).run(now.toISOString());
+
+    pauseAccount(db, dir, 'm2', '疑似限流暂搁');
+    const bundle = loadMatrixBundle(db, now);
+    assert.equal(bundle['7d'].summary.accounts, 1);
+    assert.equal(bundle['7d'].summary.impressions, 1000);
+    const paused = loadPausedAccounts(db, now);
+    assert.equal(paused.length, 1);
+    assert.equal(paused[0].reason, '疑似限流暂搁');
+    assert.equal(paused[0].impressions30, 2000);
+
+    resumeAccount(db, dir, 'm2');
+    const afterResume = loadMatrixBundle(db, now);
+    assert.equal(afterResume['7d'].summary.accounts, 2);
+    assert.equal(afterResume['7d'].summary.impressions, 3000);
+
+    // 4 维归因线索测试（外链升高 + 0 评论 + 搜索不可见叠加 + 大盘正常）
+    const posts = [
+      { createdAt: '2026-12-03T10:00:00Z', impressions: 40, replies: 0, text: '快看 https://evil.example/a #a #b #c #d' },
+      { createdAt: '2026-12-03T09:00:00Z', impressions: 50, replies: 0, text: '快看 https://evil.example/b #a #b #c #d' },
+      { createdAt: '2026-12-03T08:00:00Z', impressions: 60, replies: 0, text: '快看 https://evil.example/c #a #b #c #d' },
+      { createdAt: '2026-12-02T08:00:00Z', impressions: 5000, replies: 0, text: '正常纯文字' },
+      { createdAt: '2026-12-01T08:00:00Z', impressions: 6000, replies: 0, text: '正常纯文字' },
+      { createdAt: '2026-11-30T08:00:00Z', impressions: 7000, replies: 0, text: '正常纯文字' },
+      { createdAt: '2026-11-29T08:00:00Z', impressions: 8000, replies: 0, text: '正常纯文字' },
+    ];
+    const tags = detectAnomalies({ search_visible: 0 }, posts, now, { totalActive: 5, activeHealthy: 3, peerMedian7d: 4000 });
+    const th = tags.find(t => t.code === 'suspected_throttle');
+    assert.equal(Array.isArray(th.clues) && th.clues.length >= 2, true);
+    assert.equal(th.clues.some(c => c.includes('大盘排除')), true);
+    assert.equal(th.clues.some(c => c.includes('外链')), true);
+  } finally {
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('定时工作提醒默认空白、支持到期弹窗/已完成/稍后提醒与 Telegram 同步，以及开机自启开关', async () => {
+  const dir = tempDir();
+  try {
+    // 2026-12-04 是周五（dayOfWeek=5）
+    const fri = new Date('2026-12-04T02:00:00Z');
+    assert.equal(evaluateReminders(dir, fri).items.length, 0);
+
+    const added = applyReminderAction(dir, {
+      action: 'add',
+      title: '填写本周矩阵周报',
+      scheduleType: 'weekly',
+      dayOfWeek: 5,
+      url: 'https://docs.example.com/weekly',
+      notifyTelegram: true,
+    }, fri);
+    assert.equal(added.reminders.due.length, 1);
+    assert.equal(added.reminders.popupDue.length, 1);
+
+    // 同步推送到 Telegram 且同周期不重复推送
+    writeTelegramConfig(dir, { botToken: '123:abc', chatId: '456', enabled: true });
+    let tgCalls = 0;
+    const mockFetch = async () => { tgCalls += 1; return { ok: true, status: 200, json: async () => ({ ok: true }) }; };
+    assert.equal((await dispatchDueRemindersToTelegram(dir, { now: fri, fetchImpl: mockFetch })).sent, 1);
+    assert.equal((await dispatchDueRemindersToTelegram(dir, { now: fri, fetchImpl: mockFetch })).sent, 0);
+    assert.equal(tgCalls, 1);
+
+    // 今日稍后提醒：popupDue 归 0，但铃铛 due 仍在
+    const snoozed = applyReminderAction(dir, { action: 'snooze_all' }, fri);
+    assert.equal(snoozed.reminders.popupDue.length, 0);
+    assert.equal(snoozed.reminders.due.length, 1);
+
+    // 标记已完成：due 与 popupDue 全部归 0
+    const done = applyReminderAction(dir, { action: 'complete', id: added.item.id }, fri);
+    assert.equal(done.reminders.due.length, 0);
+    assert.equal(done.reminders.unreadCount, 0);
+
+    // macOS 开机自启开关在沙箱 LaunchAgents 目录内验证（不碰真实系统配置）
+    if (process.platform === 'darwin') {
+      const fakeAgents = path.join(dir, 'LaunchAgents');
+      assert.equal(getAutostartStatus({ agentsDir: fakeAgents }).enabled, false);
+      setAutostart(true, { dataDir: dir, port: 8791, agentsDir: fakeAgents, skipLaunchctl: true });
+      assert.equal(getAutostartStatus({ agentsDir: fakeAgents }).enabled, true);
+      setAutostart(false, { dataDir: dir, port: 8791, agentsDir: fakeAgents, skipLaunchctl: true });
+      assert.equal(getAutostartStatus({ agentsDir: fakeAgents }).enabled, false);
+    }
+  } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });

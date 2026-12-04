@@ -239,6 +239,8 @@ summary .lg{--s:24px}summary b{width:70px;font-weight:600;flex:none}summary span
 #anom-pop .ap-hd span{font-size:11px;color:var(--t3);background:var(--bg);padding:1px 7px;border-radius:999px}
 #anom-pop ul{margin:0;padding-left:15px;font-size:12px;line-height:1.55;color:var(--t2)}
 #anom-pop li{margin:2px 0;white-space:normal;word-break:break-word}
+#anom-pop .ap-clues{margin-top:8px;padding-top:8px;border-top:1px dashed var(--line2)}
+#anom-pop .ap-clues-hd{font-size:11px;font-weight:600;color:var(--info);margin-bottom:4px}
 .slot-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px}
 .slot-bar .ctabs{margin:0}
 .hour-wrap{overflow-x:auto;padding-bottom:4px}
@@ -324,5 +326,20 @@ g.trend-col:hover .trend-bg{fill:rgba(79,70,229,.06)}
 .agent-prompt-bar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px}
 .agent-prompt pre{margin:10px 0 0;padding:12px 14px;border-radius:10px;background:#18181b;color:#e4e4e7;font:12px/1.65 ui-monospace,"SF Mono",Menlo,monospace;white-space:pre-wrap;word-break:break-word}
 .ops-bar{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px}
+/* 顶栏提醒铃铛与首次进入居中弹窗 */
+.bell-btn{position:relative;display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;border-radius:999px;border:0;background:#fff;color:var(--t2);cursor:pointer;box-shadow:inset 0 0 0 1px var(--line);transition:background .15s,color .15s;flex:none}
+.bell-btn:hover{background:rgba(0,0,0,.04);color:var(--t1)}
+.bell-dot{position:absolute;top:-3px;right:-3px;min-width:17px;height:17px;padding:0 4px;border-radius:999px;background:var(--crit);color:#fff;font-size:10.5px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;box-shadow:0 0 0 2px var(--bg)}
+.bell-pop{position:fixed;top:60px;right:24px;z-index:80;width:min(360px,calc(100vw - 24px));background:rgba(255,255,255,.98);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border-radius:16px;padding:14px 16px;box-shadow:0 16px 40px rgba(0,0,0,.16),0 0 0 1px rgba(0,0,0,.06)}
+.bell-pop-hd{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}.bell-pop-hd b{font-size:14px}
+.bell-item{display:flex;flex-direction:column;gap:6px;padding:10px 12px;border-radius:12px;background:var(--bg);margin-bottom:8px}
+.bell-item-top{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px}
+.modal-mask{position:fixed;inset:0;z-index:90;background:rgba(15,23,42,.38);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);display:flex;align-items:center;justify-content:center;padding:18px}
+.modal-card{width:min(460px,100%);background:#fff;border-radius:20px;padding:22px 24px;box-shadow:0 24px 60px rgba(0,0,0,.22)}
+.modal-card h3{margin:0 0 6px;font-size:18px;font-weight:600}
+.modal-card .modal-sub{font-size:13px;color:var(--t2);margin-bottom:14px}
+.modal-list{display:flex;flex-direction:column;gap:10px;max-height:50vh;overflow:auto;margin-bottom:16px}
+.modal-row{padding:12px 14px;border-radius:14px;background:var(--bg);display:flex;flex-direction:column;gap:8px}
+.modal-ft{display:flex;align-items:center;justify-content:flex-end;gap:8px}
 @media (max-width:960px){.sc-grid{grid-template-columns:1fr}}
 @media (max-width:760px){.slot-grid{grid-template-columns:46px repeat(6,minmax(0,1fr));gap:4px}.slot-cell{padding:6px 3px}.slot-cell .sv{font-size:11.5px}.cal-x-cell{min-height:66px;padding:5px}}

@@ -12,9 +12,10 @@ import { readTunnel } from './lib/tunnel.mjs';
 import { readBriefing } from './lib/insights.mjs';
 import { generateAiBriefing, readAiConfig, writeAiConfig } from './lib/ai-briefing.mjs';
 import { computeKpiProgress, writeKpiConfig } from './lib/kpi.mjs';
-import { loadAccountAnalytics, loadAccountCurves, loadMatrixBundle, loadPosts } from './lib/matrix-query.mjs';
+import { loadAccountAnalytics, loadAccountCurves, loadMatrixBundle, loadPausedAccounts, loadPosts } from './lib/matrix-query.mjs';
 import { readTelegramConfig, sendTelegramText, writeTelegramConfig } from './lib/notify.mjs';
-import { createOpsController, loadPostDetail } from './lib/ops.mjs';
+import { createOpsController, getAutostartStatus, loadPostDetail, setAutostart } from './lib/ops.mjs';
+import { applyReminderAction, dispatchDueRemindersToTelegram, evaluateReminders } from './lib/reminders.mjs';
 import { loadStoredReports, rebuildReports } from './lib/reports.mjs';
 import { backupDatabase } from './lib/backup.mjs';
 import { LIMITS } from './lib/plan.mjs';
@@ -77,7 +78,7 @@ function send(res, code, body, type = 'application/json; charset=utf-8', extra =
   res.end(raw);
 }
 
-const FINGERPRINT_FILES = ['monitor.db', 'monitor.db-wal', 'briefing.json', 'kpi.json', 'telegram.json', 'ai.json', 'quota.json', 'watchlist.csv'];
+const FINGERPRINT_FILES = ['monitor.db', 'monitor.db-wal', 'briefing.json', 'kpi.json', 'telegram.json', 'ai.json', 'reminders.json', 'quota.json', 'watchlist.csv'];
 function dataFingerprint(dataDir, opsState, epoch) {
   const parts = [String(epoch), shanghaiDate(new Date()), opsState.running ? '1' : '0', opsState.finishedAt || '', opsState.env?.checkedAt || ''];
   for (const name of FINGERPRINT_FILES) {
@@ -159,11 +160,14 @@ function statusBody(dataDir, db, opsState = null) {
     })),
     matrix,
     matrixViews,
+    pausedAccounts: loadPausedAccounts(db, now, posts),
     accountCurves: loadAccountCurves(db, now, posts),
     accountAnalytics: loadAccountAnalytics(db, now, posts),
     kpi: computeKpiProgress(db, dataDir, now),
     telegram: telegramPublicStatus(dataDir),
     ai: aiPublicStatus(dataDir),
+    reminders: evaluateReminders(dataDir, now),
+    autostart: getAutostartStatus(),
     ops: opsState || { running: false, task: '', startedAt: '', finishedAt: '', lastResult: null, lastError: '', env: null },
     briefing: readBriefing(dataDir),
     reports: reportsFor(db, now),
@@ -347,6 +351,20 @@ export function createHandler({ appRoot, dataDir, key, db, twitterBin = 'twitter
         return send(res, 200, { ok: true, ai: aiPublicStatus(dataDir) });
       } catch (error) { return send(res, 400, { error: error.message }); }
     }
+    if (req.method === 'POST' && url.pathname === '/api/reminders') {
+      const body = await readJson(req);
+      if (!body) return send(res, 400, { error: '请求格式不对' });
+      try {
+        if (body.action === 'dispatch_telegram') {
+          const sent = await dispatchDueRemindersToTelegram(dataDir, { fetchImpl: fetchImpl || fetch });
+          invalidateCache();
+          return send(res, 200, { ok: true, ...sent });
+        }
+        const resBody = applyReminderAction(dataDir, body, new Date());
+        invalidateCache();
+        return send(res, 200, resBody);
+      } catch (error) { return send(res, 400, { error: error.message }); }
+    }
     if (req.method === 'POST' && url.pathname === '/api/ops') {
       const body = await readJson(req);
       if (!body) return send(res, 400, { error: '请求格式不对' });
@@ -360,6 +378,11 @@ export function createHandler({ appRoot, dataDir, key, db, twitterBin = 'twitter
           const next = ops.triggerSync(body.scope || 'matrix');
           invalidateCache();
           return send(res, 200, { ok: true, ops: next });
+        }
+        if (body.action === 'autostart') {
+          const result = setAutostart(body.enabled === true || body.enabled === 1, { dataDir, port });
+          invalidateCache();
+          return send(res, 200, result);
         }
         return send(res, 400, { error: '不认识这个运维操作' });
       } catch (error) { return send(res, 400, { error: error.message }); }

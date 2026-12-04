@@ -8,10 +8,6 @@
   "engines": {
     "node": ">=22.13"
   },
-  "repository": {
-    "type": "git",
-    "url": "https://github.com/0x-IHRR/Maitenn-Bit-Matrix.git"
-  },
   "scripts": {
     "start": "node server.mjs",
     "serve": "node cli.mjs ensure-server --no-tunnel",

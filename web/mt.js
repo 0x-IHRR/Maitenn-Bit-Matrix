@@ -78,8 +78,11 @@ function topbar(O, on) {
     ['#/watchlist', '名单', 'watchlist'],
     ['#/system', '系统', 'system'],
   ];
+  const unread = O.reminders?.unreadCount || 0;
+  const bell = `<button class="bell-btn" id="bell-btn" type="button" title="定时工作提醒" aria-label="定时工作提醒"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>${unread > 0 ? `<span class="bell-dot">${unread > 9 ? '9+' : unread}</span>` : ''}</button>`;
   return `<div class="top"><a class="logo" href="#/screen">X 矩阵数据监控</a><div class="nav">${nav.map(([href, text, key]) => `<a class="${key === on ? 'on' : ''}" href="${href}">${text}</a>`).join('')}</div>
     <div class="lights">${statusLights(O)}</div>
+    ${bell}
     <div class="clock"><small>${Number(pick('month'))}/${Number(pick('day'))} 周${week}</small>${pick('hour')}:${pick('minute')}</div>
     </div>`;
 }

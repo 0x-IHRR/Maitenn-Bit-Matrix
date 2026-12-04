@@ -53,8 +53,9 @@
     for (const item of anomalies || []) {
       const cls = item.level === 'bad' ? 'failed' : 'awaiting_user';
       const lines = Array.isArray(item.reasons) && item.reasons.length ? item.reasons : (item.detail ? [item.detail] : []);
+      const clues = Array.isArray(item.clues) ? item.clues : [];
       const level = item.level === 'bad' ? 'bad' : 'warn';
-      parts.push(`<span class="st-chip ${cls} anom-chip" tabindex="0" data-tip-title="${esc(item.label)}" data-tip-level="${level}" data-tip-lines="${esc(JSON.stringify(lines))}"><i>!</i>${esc(item.label)}</span>`);
+      parts.push(`<span class="st-chip ${cls} anom-chip" tabindex="0" data-tip-title="${esc(item.label)}" data-tip-level="${level}" data-tip-lines="${esc(JSON.stringify(lines))}"${clues.length ? ` data-tip-clues="${esc(JSON.stringify(clues))}"` : ''}><i>!</i>${esc(item.label)}</span>`);
     }
     if (gap) {
       const gapLines = gap === '本次未取全'
@@ -298,6 +299,28 @@
       : renderTimeSlotMatrix(slotView.timeSlots?.[slotScope] || slotView.timeSlots?.all);
     const slotPanel = (slotView.timeAnalysis || slotView.timeSlots) ? `${sec('发帖时段热力图', `独立周期 ${slotLabel} · 浏览中位数（越红越高）`)}<div class="panel"><div class="slot-bar">${slotRangeTabs}${slotScopeTabs}${slotLangTabs}${slotModeTabs}</div>${slotBody}</div>` : '';
 
+    const pausedRows = O.pausedAccounts || [];
+    const pausedPanel = pausedRows.length ? `<details class="panel bench-fold" id="paused-fold">
+      <summary>
+        <div class="bench-fold-head">
+          <h3>暂搁账号（${pausedRows.length} 个）</h3>
+          <div class="bench-fold-stats"><span>保留历史数据 · 不计入主盘与 KPI</span></div>
+        </div>
+      </summary>
+      <div class="bench-fold-body">
+        <div class="tw"><table><thead><tr><th>账号</th><th>名单</th><th>分组</th><th>暂搁原因</th><th class="n">历史粉丝</th><th class="n">近 30 天发帖</th><th class="n">近 30 天浏览</th><th></th></tr></thead><tbody>${pausedRows.map(acc => `<tr>
+          <td><a href="#/posts/${encodeURIComponent(acc.handle)}"><b>${esc(acc.displayName)}</b></a>${showHandle ? `<div class="fine">@${esc(acc.handle)}</div>` : ''}</td>
+          <td>${acc.list === 'benchmark' ? '<span class="grp-pill grp-bench">对标</span>' : '<span class="grp-pill grp-drama">矩阵</span>'}</td>
+          <td>${groupPill(acc.group, acc.list)}</td>
+          <td>${esc(acc.reason)}</td>
+          <td class="n">${num(acc.followers)}</td>
+          <td class="n">${num(acc.posts30)}</td>
+          <td class="n">${num(acc.impressions30)}</td>
+          <td style="text-align:right"><button class="btn" type="button" data-resume="${esc(acc.handle)}">恢复运营</button></td>
+        </tr>`).join('')}</tbody></table></div>
+      </div>
+    </details>` : '';
+
     return `<div class="h1-row"><div class="h1">矩阵</div>${algoPill}</div>
       ${briefingHtml}
       ${renderKpiCard(O.kpi, { compact: true })}
@@ -306,6 +329,7 @@
       ${sec('自有矩阵账号', `${myRows.length} 个号 · ${label}（不含参考对标）`)}
       ${myTablePanel}
       ${benchPanel}
+      ${pausedPanel}
       <div class="grid2" style="margin-top:16px">
         <div>${sec(`自有${label}浏览趋势`, '悬停看各账号发帖与曝光')}<div class="panel"><div class="chartbox" id="c-trend"></div></div></div>
         <div>${sec('自有账号与赛道对比', `${label} · 悬停看明细`)}<div class="panel"><div id="c-compare"></div></div></div>

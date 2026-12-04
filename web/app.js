@@ -12,6 +12,8 @@ let calScope = 'matrix';
 let calSelectedDay = '';
 let postCache = new Map();
 let envAutoChecked = false;
+let bellOpen = false;
+let modalDismissed = false;
 let probePollTimer = null;
 let showHandle = (() => {
   try { return localStorage.getItem('xm_show_handle') === '1'; }
@@ -173,6 +175,7 @@ function watchChip(row) {
   }
   const table = {
     ok: ['published', '✓', '正常', 'ok'],
+    paused: ['idle', '⏸', '暂搁', 'idle'],
     pending: ['idle', '?', '待核验', 'idle'],
     renamed: ['scheduled', '↻', '已改名', 'idle'],
     not_found: ['failed', '✕', '查无此号', 'bad'],
@@ -187,7 +190,7 @@ function watchChip(row) {
   const [cls, mark, label, tipLevel] = table[row.status] || ['idle', '?', row.status || '待核验', 'idle'];
   const needTip = !['ok', 'removed'].includes(row.status);
   if (needTip) {
-    const lines = [row.detail || (row.status === 'pending' ? '尚未完成首次检测，可点击右侧「检测」立即核验' : `当前状态：${label}`)];
+    const lines = [row.detail || (row.status === 'pending' ? '尚未完成首次检测，可点击右侧「检测」立即核验' : (row.status === 'paused' ? '已暂搁，保留历史数据，随时可恢复' : `当前状态：${label}`))];
     return `<span class="st-chip ${cls} anom-chip" tabindex="0" data-tip-title="${esc(label)}" data-tip-level="${tipLevel}" data-tip-lines="${esc(JSON.stringify(lines))}"><i>${mark}</i>${label}</span>`;
   }
   return `<span class="st-chip ${cls}"><i>${mark}</i>${label}</span>`;
@@ -195,22 +198,27 @@ function watchChip(row) {
 function vWatchlist() {
   const rows = S.watchlist || [];
   const active = rows.filter(row => row.enabled && row.status !== 'removed').length;
+  const pausedCount = rows.filter(row => row.status === 'paused').length;
   const body = rows.map(row => {
-    const canRetry = row.status !== 'removed' && row.status !== 'checking' && row.status !== 'ok';
-    const actions = row.status === 'removed' ? '' : `<div class="btns" style="justify-content:flex-end;gap:6px">${canRetry ? `<button class="btn" type="button" data-probe="${esc(row.handle)}">${row.status === 'pending' ? '检测' : '重试'}</button>` : ''}<button class="btn" type="button" data-remove="${esc(row.handle)}">移出</button></div>`;
+    const isPaused = row.status === 'paused';
+    const canRetry = row.status !== 'removed' && row.status !== 'checking' && row.status !== 'ok' && !isPaused;
+    const pauseOrResume = row.status === 'removed' ? ''
+      : (isPaused ? `<button class="btn pri" type="button" data-resume="${esc(row.handle)}">恢复</button>`
+        : `<button class="btn" type="button" data-pause="${esc(row.handle)}">暂搁</button>`);
+    const actions = row.status === 'removed' ? '' : `<div class="btns" style="justify-content:flex-end;gap:6px">${canRetry ? `<button class="btn" type="button" data-probe="${esc(row.handle)}">${row.status === 'pending' ? '检测' : '重试'}</button>` : ''}${pauseOrResume}<button class="btn" type="button" data-remove="${esc(row.handle)}">移出</button></div>`;
     return `<tr>
-      <td><b>${esc(row.display_name || `@${row.handle}`)}</b><div class="fine">@${esc(row.handle)}</div></td>
+      <td><a href="#/posts/${encodeURIComponent(row.handle)}"><b>${esc(row.display_name || `@${row.handle}`)}</b></a><div class="fine">@${esc(row.handle)}</div></td>
       <td>${row.list === 'benchmark' ? '<span class="grp-pill grp-bench">对标</span>' : '<span class="grp-pill grp-drama">矩阵</span>'}</td>
       <td>${Editorial.groupPill(row.group, row.list)}</td>
       <td>${esc(row.display_name) || '–'}</td>
-      <td><label class="swrow"><input class="switch" type="checkbox" data-enable="${esc(row.handle)}" ${row.enabled ? 'checked' : ''} ${row.status === 'removed' ? 'disabled' : ''}><span>${row.enabled ? '启用' : '停用'}</span></label></td>
+      <td><label class="swrow"><input class="switch" type="checkbox" data-enable="${esc(row.handle)}" ${row.enabled ? 'checked' : ''} ${row.status === 'removed' ? 'disabled' : ''}><span>${row.enabled ? '启用' : (isPaused ? '已暂搁' : '停用')}</span></label></td>
       <td>${esc(row.note) || '–'}</td>
       <td>${watchChip(row)}</td>
       <td>${actions}</td>
     </tr>`;
   }).join('') || '<tr><td colspan="8"><div class="site-off empty" style="height:24vh">还没有观察账号。</div></td></tr>';
   return `<div class="h1">名单</div>
-    ${sec('观察名单', `${active} 个在用`)}
+    ${sec('观察名单', `${active} 个运营中${pausedCount ? ` · ${pausedCount} 个暂搁` : ''}`)}
     <div class="panel"><div class="tw"><table><thead><tr><th>账号</th><th>名单</th><th>分组</th><th>名称</th><th>启用</th><th>备注</th><th>状态</th><th></th></tr></thead><tbody>${body}</tbody></table></div></div>
     ${sec('添加', '添加后自动后台检测状态')}
     <div class="panel">
@@ -364,14 +372,13 @@ function runLabel(status) {
 function deadLabel(status) {
   return { dead: '已失效', suspended: '已封禁', not_found: '查无此号' }[status] || '未获取';
 }
-const AGENT_INSTALL_PROMPT = `请帮我部署并配置本机 X 矩阵数据监控看板（严格只读采集）：
-1. 克隆仓库（如尚未拉取）：git clone https://github.com/0x-IHRR/Maitenn-Bit-Matrix.git && cd Maitenn-Bit-Matrix
-2. 检查 Node 版本须 >= 22.13（项目零 npm 依赖，无需 npm install）。
-3. 检查并安装只读采集工具 twitter-cli（优先 pipx install twitter-cli，其次 uv tool install twitter-cli）。
-4. 运行 twitter status --json 检查 X 会话是否已登录；若未登录，引导我在本机 Chrome 打开 https://x.com/login 登录只读观察号后再复测。
-5. 运行 npm run launchd:install 安装并启动 macOS 常驻监控服务（127.0.0.1:8791）及每日定时抓取任务。
-6. 如需接入当前 AI 客户端作为 MCP 分析工具，将仓库根目录的 mcp.mjs 注册为本地 stdio MCP Server。
-7. 完成后打开本机看板确认运行正常（全程不要在聊天中打印任何密钥明文）。`;
+const AGENT_INSTALL_PROMPT = `请在当前已解压的 X 矩阵数据监控项目目录内，帮我完成本机部署与配置（严格只读采集）：
+1. 确认当前目录包含 server.mjs 和 package.json，并检查 Node 版本须 >= 22.13（项目零 npm 依赖，无需 npm install）。
+2. 检查并安装只读采集工具 twitter-cli（优先 pipx install twitter-cli，其次 uv tool install twitter-cli）。
+3. 运行 twitter status --json 检查 X 会话是否已登录；若未登录，引导我在本机 Chrome 打开 https://x.com/login 登录只读观察号后再复测。
+4. 运行 npm run launchd:install 安装并启动 macOS 后台常驻监控服务（127.0.0.1:8791，关闭终端也能开机自启运行）及每日定时抓取任务。
+5. 如需接入当前 AI 客户端作为 MCP 分析工具，将当前目录的 mcp.mjs 注册为本地 stdio MCP Server。
+6. 完成后打开本机看板确认运行正常（全程不要在聊天中打印任何密钥明文）。`;
 
 const AI_PRESETS = {
   deepseek: { baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat' },
@@ -389,6 +396,8 @@ function vSystem() {
   const kpi = S.kpi || { target: 0, cycleStartDay: 1, actual: 0 };
   const tg = S.telegram || { enabled: false, hasToken: false, chatId: '' };
   const ai = S.ai || { enabled: false, hasKey: false, baseUrl: '', model: '' };
+  const autostart = S.autostart || { supported: false, enabled: false };
+  const remItems = S.reminders?.items || [];
   const ops = S.ops || { running: false, task: '', lastResult: null, lastError: '', env: null };
   const env = ops.env;
 
@@ -459,7 +468,7 @@ function vSystem() {
     ${healthNotices(S.health || {})}
     <div class="grid g4">${tile('守护服务', '运行中', '本机常驻监控', 'accent-green')}${tile('Twitter CLI', esc(cliTileVal), esc(cliTileSub), 'accent-blue')}${tile('今日采集调用', quotaVal, quotaSub, 'accent-indigo')}${tile('Telegram 通知', tg.enabled ? '已启用' : '未启用', tg.hasToken ? '已保存 Token' : '尚未配置', 'accent-amber')}</div>
 
-    ${sec('主动采集与体检', '点击立即执行，无需等定时任务')}
+    ${sec('主动采集与开机后台运行', '支持立即采集，并可开关 macOS 后台无终端开机自启')}
     <div class="panel">
       <div class="ops-bar">
         <button class="btn pri" type="button" data-ops-sync="matrix" ${ops.running ? 'disabled' : ''}>立即采集自有矩阵</button>
@@ -468,6 +477,45 @@ function vSystem() {
         <button class="btn" type="button" id="ops-env-check">试运行 / 重新体检环境</button>
       </div>
       <div>${opsNote}</div>
+      <div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px">
+        <label class="swrow" style="margin:0">
+          <input class="switch" type="checkbox" id="toggle-autostart" ${autostart.enabled ? 'checked' : ''} ${autostart.supported ? '' : 'disabled'}>
+          <span><b>后台无终端运行与开机自启</b>（${autostart.supported ? (autostart.enabled ? '已开启 · 关闭终端窗口也能持续运行' : '未开启 · 建议开启以脱离终端窗口') : '当前仅支持 macOS launchd'}）</span>
+        </label>
+      </div>
+    </div>
+
+    ${sec('定时工作提醒（周报 / 月报 / 周期填表）', '到期当天首次打开网页自动居中弹窗，右上角铃铛随时可查')}
+    <div class="panel">
+      ${remItems.length ? remItems.map(r => {
+        const href = safeUrl(r.url);
+        return `<div class="prow pl-row" style="justify-content:space-between">
+          <div style="display:flex;align-items:center;flex-wrap:wrap;gap:8px;min-width:0">
+            <input class="switch" type="checkbox" data-rem-toggle="${esc(r.id)}" ${r.enabled ? 'checked' : ''}>
+            <b>${esc(r.title)}</b>
+            <span class="b-tag win">${esc(r.scheduleText)}</span>
+            ${r.notifyTelegram ? '<span class="b-tag time">同步 Telegram</span>' : ''}
+            ${r.completed ? '<span class="st-chip published"><i>✓</i>本周期已完成</span>' : (r.due ? '<span class="st-chip awaiting_user"><i>!</i>今日到期</span>' : '')}
+            ${href ? `<a href="${href}" target="_blank" rel="noopener noreferrer" style="font-size:12px;color:var(--accent)">打开链接 ↗</a>` : ''}
+          </div>
+          <button class="btn" type="button" data-rem-del="${esc(r.id)}">删除</button>
+        </div>`;
+      }).join('') : '<div class="fine" style="margin:0 0 10px">暂未添加定时提醒规则。需要周报/月报提醒时在下方添加即可。</div>'}
+      <div style="margin-top:10px;padding-top:12px;border-top:1px solid var(--line)">
+        <div class="grid2">
+          <div><label class="lab" for="rem-title">提醒标题</label><input class="inp" id="rem-title" placeholder="例如：填写本周矩阵数据周报"></div>
+          <div><label class="lab" for="rem-url">填表或文档链接（可选）</label><input class="inp" id="rem-url" placeholder="https://..."></div>
+          <div><label class="lab" for="rem-type">提醒周期</label><select class="inp" id="rem-type"><option value="weekly">每周</option><option value="monthly">每月</option><option value="daily">每天</option><option value="once">单次指定日期</option></select></div>
+          <div>
+            <label class="lab" for="rem-day">触发日期（周几 / 每月几号 / YYYY-MM-DD）</label>
+            <input class="inp" id="rem-day" value="5" placeholder="每周填 1-7（5=周五）；每月填 1-28；单次填 2026-12-10">
+          </div>
+        </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-top:10px">
+          <label class="swrow" style="margin:0"><input class="switch" type="checkbox" id="rem-tg"><span>到期当天同步推送到 Telegram</span></label>
+          <button class="btn pri" type="button" id="rem-add">添加定时提醒</button>
+        </div>
+      </div>
     </div>
 
     ${sec('采集环境与 Twitter CLI 账号引导', '只读采集通道状态 · 支持复制给 AI 自动装好')}
@@ -568,6 +616,54 @@ function vSystem() {
     <div class="panel">${conflictRows}</div>`;
 }
 
+function renderBellOverlay() {
+  const rem = S?.reminders || { items: [], due: [], popupDue: [] };
+  let bellHtml = '';
+  if (bellOpen) {
+    const due = rem.due || [];
+    const listHtml = due.length
+      ? due.map(r => {
+          const href = safeUrl(r.url);
+          return `<div class="bell-item">
+            <div class="bell-item-top"><b>${esc(r.title)}</b><span class="b-tag win">${esc(r.scheduleText)}</span></div>
+            <div class="btns">
+              ${href ? `<a class="btn pri" href="${href}" target="_blank" rel="noopener noreferrer" style="padding:5px 12px;font-size:12px">去填写 ↗</a>` : ''}
+              <button class="btn" type="button" data-rem-done="${esc(r.id)}" style="padding:5px 12px;font-size:12px">标记已完成</button>
+            </div>
+          </div>`;
+        }).join('')
+      : '<div class="fine" style="margin:6px 0 10px">今天没有待处理的定时提醒。</div>';
+    bellHtml = `<div class="bell-pop" id="bell-pop">
+      <div class="bell-pop-hd"><b>定时工作提醒（${due.length}）</b><a href="#/system" id="bell-manage" style="font-size:12px;color:var(--accent)">管理规则 →</a></div>
+      ${listHtml}
+    </div>`;
+  }
+  let modalHtml = '';
+  if (!modalDismissed && (rem.popupDue || []).length > 0) {
+    const rows = rem.popupDue.map(r => {
+      const href = safeUrl(r.url);
+      return `<div class="modal-row">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px"><b>${esc(r.title)}</b><span class="b-tag win">${esc(r.scheduleText)}</span></div>
+        <div class="btns">
+          ${href ? `<a class="btn pri" href="${href}" target="_blank" rel="noopener noreferrer">去填写 ↗</a>` : ''}
+          <button class="btn" type="button" data-rem-done="${esc(r.id)}">已完成（本周期不再弹）</button>
+        </div>
+      </div>`;
+    }).join('');
+    modalHtml = `<div class="modal-mask" id="rem-modal">
+      <div class="modal-card" role="dialog" aria-modal="true">
+        <h3>今日工作提醒</h3>
+        <div class="modal-sub">今天有 ${rem.popupDue.length} 项定时填报任务待完成</div>
+        <div class="modal-list">${rows}</div>
+        <div class="modal-ft">
+          <button class="btn" type="button" id="rem-snooze-all">今日稍后提醒</button>
+        </div>
+      </div>
+    </div>`;
+  }
+  return bellHtml + modalHtml;
+}
+
 function render() {
   const hash = location.hash || '#/screen';
   const parts = hash.slice(2).split('/');
@@ -585,7 +681,7 @@ function render() {
   const view = views[key] || vScreen;
   const navActive = key === 'posts' || key === 'post' ? 'matrix' : (views[key] ? key : 'screen');
   after = () => {};
-  $('#app').innerHTML = topbar(S, navActive) + view();
+  $('#app').innerHTML = topbar(S, navActive) + view() + renderBellOverlay();
   after();
 }
 function syncProbePoll() {
@@ -594,7 +690,7 @@ function syncProbePoll() {
     probePollTimer = setInterval(() => {
       if (document.hidden) return;
       const ae = document.activeElement;
-      if (ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName) && /^(wl|kpi|tg|ai)-/.test(ae.id || '')) return;
+      if (ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName) && /^(wl|kpi|tg|ai|rem)-/.test(ae.id || '')) return;
       load();
     }, 2000);
   } else if (!needPoll && probePollTimer) {
@@ -617,6 +713,91 @@ async function load() {
   }
 }
 document.addEventListener('click', async (event) => {
+  if (event.target.closest('#bell-btn')) {
+    bellOpen = !bellOpen;
+    render();
+    return;
+  }
+  if (event.target.id === 'bell-manage') {
+    bellOpen = false;
+    return;
+  }
+  if (bellOpen && !event.target.closest('#bell-pop') && !event.target.closest('#bell-btn')) {
+    bellOpen = false;
+    render();
+  }
+  if (event.target.id === 'rem-snooze-all') {
+    modalDismissed = true;
+    try { await postJson('/api/reminders', { action: 'snooze_all' }); await load(); }
+    catch { render(); }
+    return;
+  }
+  const remDoneBtn = event.target.closest('[data-rem-done]');
+  if (remDoneBtn) {
+    remDoneBtn.disabled = true;
+    try {
+      await postJson('/api/reminders', { action: 'complete', id: remDoneBtn.dataset.remDone });
+      toast('已标记本周期完成');
+      await load();
+    } catch (error) { toast(error.message); }
+    finally { if (remDoneBtn.isConnected) remDoneBtn.disabled = false; }
+    return;
+  }
+  if (event.target.id === 'rem-add') {
+    event.target.disabled = true;
+    try {
+      const scheduleType = $('#rem-type').value;
+      const rawDay = ($('#rem-day').value || '').trim();
+      const payload = {
+        action: 'add',
+        title: $('#rem-title').value,
+        url: $('#rem-url').value,
+        scheduleType,
+        dayOfWeek: scheduleType === 'weekly' ? Number(rawDay || 5) : 5,
+        dayOfMonth: scheduleType === 'monthly' ? Number(rawDay || 1) : 1,
+        onceDate: scheduleType === 'once' ? rawDay : '',
+        notifyTelegram: $('#rem-tg').checked,
+      };
+      await postJson('/api/reminders', payload);
+      toast('已添加定时工作提醒');
+      await load();
+    } catch (error) { toast(error.message); }
+    finally { if (event.target.isConnected) event.target.disabled = false; }
+    return;
+  }
+  const remDelBtn = event.target.closest('[data-rem-del]');
+  if (remDelBtn) {
+    if (!confirm('删除这条定时提醒规则？')) return;
+    try {
+      await postJson('/api/reminders', { action: 'delete', id: remDelBtn.dataset.remDel });
+      toast('已删除提醒规则');
+      await load();
+    } catch (error) { toast(error.message); }
+    return;
+  }
+  const pauseBtn = event.target.closest('[data-pause]');
+  if (pauseBtn) {
+    const handle = pauseBtn.dataset.pause;
+    const reason = prompt(`暂搁 @${handle}（保留历史数据，不计入主盘与 KPI）。可填写原因：`, '疑似限流，暂搁观察');
+    if (reason === null) return;
+    try {
+      await postWatch({ action: 'pause', handle, reason });
+      toast('已暂搁，历史数据已保留');
+      await load();
+    } catch (error) { toast(error.message); }
+    return;
+  }
+  const resumeBtn = event.target.closest('[data-resume]');
+  if (resumeBtn) {
+    resumeBtn.disabled = true;
+    try {
+      await postWatch({ action: 'resume', handle: resumeBtn.dataset.resume });
+      toast('已恢复运营');
+      await load();
+    } catch (error) { toast(error.message); }
+    finally { if (resumeBtn.isConnected) resumeBtn.disabled = false; }
+    return;
+  }
   const cardLink = event.target.closest('[data-card-href]');
   if (cardLink && !event.target.closest('a,button,.anom-chip')) {
     location.hash = cardLink.dataset.cardHref;
@@ -833,6 +1014,31 @@ document.addEventListener('change', async (event) => {
     render();
     return;
   }
+  if (input.id === 'toggle-autostart') {
+    input.disabled = true;
+    try {
+      const res = await postJson('/api/ops', { action: 'autostart', enabled: input.checked });
+      toast(res.message || (input.checked ? '已开启开机自启' : '已关闭开机自启'));
+      await load();
+    } catch (error) {
+      toast(error.message);
+      input.checked = !input.checked;
+      input.disabled = false;
+    }
+    return;
+  }
+  if (input.matches?.('[data-rem-toggle]')) {
+    input.disabled = true;
+    try {
+      await postJson('/api/reminders', { action: 'toggle', id: input.dataset.remToggle, enabled: input.checked });
+      await load();
+    } catch (error) {
+      toast(error.message);
+      input.checked = !input.checked;
+      input.disabled = false;
+    }
+    return;
+  }
   if (!input.matches?.('[data-enable]')) return;
   input.disabled = true;
   try { await postWatch({ action: 'enable', handle: input.dataset.enable, enabled: input.checked }); await load(); }
@@ -858,8 +1064,13 @@ function showAnomPop(chipEl) {
   const title = chipEl.dataset.tipTitle || '';
   const badge = chipEl.dataset.tipBadge || '打标依据';
   const level = ['bad', 'warn', 'idle'].includes(chipEl.dataset.tipLevel) ? chipEl.dataset.tipLevel : 'warn';
+  let clues = [];
+  try { clues = JSON.parse(chipEl.dataset.tipClues || '[]'); } catch { clues = []; }
+  const cluesHtml = Array.isArray(clues) && clues.length
+    ? `<div class="ap-clues"><div class="ap-clues-hd">可能诱因线索（数据排查，仅供参考）</div><ul>${clues.map(c => `<li>${esc(c)}</li>`).join('')}</ul></div>`
+    : '';
   anomPopEl.className = level;
-  anomPopEl.innerHTML = `<div class="ap-hd"><b>${esc(title)}</b><span>${esc(badge)}</span></div><ul>${lines.map(line => `<li>${esc(line)}</li>`).join('')}</ul>`;
+  anomPopEl.innerHTML = `<div class="ap-hd"><b>${esc(title)}</b><span>${esc(badge)}</span></div><ul>${lines.map(line => `<li>${esc(line)}</li>`).join('')}</ul>${cluesHtml}`;
   anomPopEl.style.left = '-9999px';
   anomPopEl.style.top = '-9999px';
   anomPopEl.classList.add('show');

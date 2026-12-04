@@ -12,6 +12,7 @@ import { buildPlan, readPlan, recordSkip, writePlan } from './lib/plan.mjs';
 import { checkSearchVisibility, fetchPlan } from './lib/fetch.mjs';
 import { ingestRun } from './lib/ingest.mjs';
 import { dispatchAlerts, formatDailyDigest, readTelegramConfig, sendTelegramText, writeTelegramConfig } from './lib/notify.mjs';
+import { dispatchDueRemindersToTelegram } from './lib/reminders.mjs';
 import { loadDemo } from './lib/demo.mjs';
 import { loadPagesDemo } from './lib/pages-demo.mjs';
 import { loadReportsDemo } from './lib/reports-demo.mjs';
@@ -363,6 +364,12 @@ export async function runNotify(flags = {}) {
     if (res.skipped) console.log('未配置 Telegram 凭证，已更新本地通知基线但未发送。');
     else if (res.sent > 0) console.log(`已通过 Telegram 推送 ${res.sent} 条提醒${res.digestIncluded ? '（含每日简报）' : ''}。`);
     else console.log('没有新的评论、爆款或异常提醒。');
+    try {
+      const rem = await dispatchDueRemindersToTelegram(cfg.dataDir);
+      if (rem.sent > 0) console.log(`已同步推送 ${rem.sent} 条定时工作提醒到 Telegram。`);
+    } catch (error) {
+      console.error(`定时工作提醒推送失败：${error.message}`);
+    }
     return res;
   } finally { db.close(); }
 }
