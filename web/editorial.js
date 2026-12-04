@@ -222,11 +222,11 @@
   function momBadge(pct, prevLabel, deltaVal, prevVal, compact = false) {
     if (pct != null && Number.isFinite(pct)) {
       const cls = pct > 0 ? 'up' : (pct < 0 ? 'down' : 'flat');
-      const arrow = pct > 0 ? '↑ ' : (pct < 0 ? '↓ ' : '');
+      const arrow = pct > 0 ? '↑ ' : (pct < 0 ? '↓ ' : '→ ');
       const sign = pct > 0 ? '+' : '';
       const dStr = deltaVal == null ? '' : `${deltaVal > 0 ? '+' : ''}${Number(deltaVal).toLocaleString('zh-CN')}`;
       const tip = `较${prevLabel}（基线 ${Number(prevVal || 0).toLocaleString('zh-CN')}）变化 ${dStr}（${sign}${pct}%）`;
-      const numTxt = pct >= 999 ? `${((pct + 100) / 100).toFixed(1)}x` : `${sign}${pct}%`;
+      const numTxt = pct >= 999 ? `${((pct + 100) / 100).toFixed(1)}x` : `${Math.abs(pct)}%`;
       const txt = compact ? `${arrow}${numTxt}` : `较${prevLabel} ${arrow}${numTxt}`;
       return `<span class="mom ${cls}" data-tip="${esc(tip)}">${txt}</span>`;
     }
@@ -236,27 +236,32 @@
     return '';
   }
   const thHelp = (label, tip) => `${label}<span class="th-help" data-tip="${esc(tip)}">?</span>`;
-  function buildAccountTable(listRows, sum, { showHandle, showNote = false, label }) {
+  function buildAccountTable(listRows, sum, { showHandle, showNote = false, showGrowth = false, label }) {
     const idHead = showHandle ? '<th>账号 ID</th>' : '';
     const noteHead = showNote ? '<th>人设备注</th>' : '';
+    const growthHead = showGrowth ? `<th class="n">${label}涨粉</th>` : '';
     const viralChip = viralChips({ absolute: sum.viralAbsolute, relative: sum.viralRelative });
     const body = listRows.map(row => {
       const impMom = row.mom ? momBadge(row.mom.impressionsPct, row.mom.prevLabel, row.mom.impressionsDelta, row.mom.prevImpressions, true) : '';
+      const hasAnomOrGap = (row.anomalies && row.anomalies.length > 0) || Boolean(row.gap);
+      const statusCell = hasAnomOrGap
+        ? anomalyChips(row.anomalies, row.gap)
+        : '<span class="st-chip published"><i>✓</i>正常</span>';
       return `<tr>
       <td><a href="#/posts/${encodeURIComponent(row.identity)}"><b>${esc(accountTitle(row))}</b></a></td>
       ${showHandle ? `<td class="fine">@${esc(row.identity)}</td>` : ''}
       <td>${groupPill(row.group, row.list)}</td>
       ${showNote ? `<td>${row.note ? esc(row.note) : '<span style="color:var(--t3)">未填写</span>'}</td>` : ''}
       <td class="n">${marked(row.followers, row)}</td>
-      <td class="n">${row.growth == null ? marked(null, row) : delta(row.growth)}</td>
+      ${showGrowth ? `<td class="n">${row.growth == null ? marked(null, row) : delta(row.growth)}</td>` : ''}
       <td class="n">${marked(row.posts, row)}</td>
-      <td class="n">${marked(row.impressions, row)}${impMom ? `<div style="margin-top:3px">${impMom}</div>` : ''}</td>
+      <td class="n col-imp"><span class="num-mom"><span>${marked(row.impressions, row)}</span>${impMom}</span></td>
       <td class="n">${marked(row.engagementRate, row, row.engagementRate == null ? '' : '%')}</td>
       <td class="n">${permilleText(row.bookmarkPermille)}</td>
       <td class="n">${num(row.deepShare, '%')}</td>
       <td class="n">${row.hashtagRate == null ? '<span style="color:var(--t3)">–</span>' : `${row.hashtagRate}%`}</td>
       <td>${viralCell(row)}</td>
-      <td>${anomalyChips(row.anomalies, row.gap)}</td>
+      <td>${statusCell}</td>
     </tr>`;
     }).join('');
     const sumMom = sum.mom ? momBadge(sum.mom.impressionsPct, sum.mom.prevLabel, sum.mom.impressionsDelta, sum.mom.prevImpressions, true) : '';
@@ -266,27 +271,28 @@
       <td>${listRows.length} 个号</td>
       ${showNote ? '<td></td>' : ''}
       <td class="n">${num(sum.followers)}</td>
-      <td class="n">${delta(sum.growth)}</td>
+      ${showGrowth ? `<td class="n">${delta(sum.growth)}</td>` : ''}
       <td class="n">${num(sum.posts)}</td>
-      <td class="n">${num(sum.impressions)}${sumMom ? `<div style="margin-top:3px">${sumMom}</div>` : ''}</td>
+      <td class="n col-imp"><span class="num-mom"><span>${num(sum.impressions)}</span>${sumMom}</span></td>
       <td class="n">${num(sum.engagementRate, '%')}</td>
       <td class="n">${permilleText(sum.bookmarkPermille)}</td>
       <td class="n">${num(sum.deepShare, '%')}</td>
       <td></td>
       <td>${viralChip}</td>
-      <td>${sum.anomalyCount ? `<span class="st-chip awaiting_user">${sum.anomalyCount} 项提醒</span>` : ''}</td>
+      <td>${sum.anomalyCount ? `<span class="st-chip awaiting_user">${sum.anomalyCount} 项提醒</span>` : '<span class="st-chip published"><i>✓</i>全部正常</span>'}</td>
     </tr></tfoot>`;
     const hRate = thHelp('互动率', '互动率 = (赞 + 转 + 评 + 引用 + 藏) ÷ 总浏览量 × 100%\n用于衡量内容吸引用户互动的整体效率，一般 ≥ 2% 表现较好');
     const hBm = thHelp('藏‰', '千次浏览收藏率 = 收藏数 ÷ 浏览量 × 1000‰\n衡量内容留存与干货价值，≥ 10‰ 属于高价值留存内容');
     const hDeep = thHelp('深互动', '深互动占比 = (转 + 评 + 引用 + 藏) ÷ 总互动 × 100%\n剔除轻量点赞后，反映帖子引发讨论、转发和收藏的深度粘性');
     const hTag = thHelp('#标签', '带 # 话题标签的帖子占比\n适量精准标签有助冷启动归类，但堆砌过多或敏感标签易降权');
     const hViral = thHelp('爆款', '高曝光爆款帖统计\n统计单帖曝光达 20 万以上的高传播帖子数（可在单帖页查看同号倍数）');
-    return `<div class="tw"><table><thead><tr><th>账号</th>${idHead}<th>分组</th>${noteHead}<th class="n">粉丝</th><th class="n">${label}涨粉</th><th class="n">${label}发帖</th><th class="n">${label}浏览</th><th class="n">${hRate}</th><th class="n">${hBm}</th><th class="n">${hDeep}</th><th class="n">${hTag}</th><th>${hViral}</th><th>状态/异常</th></tr></thead><tbody>${body}</tbody>${foot}</table></div>`;
+    return `<div class="tw"><table><thead><tr><th>账号</th>${idHead}<th>分组</th>${noteHead}<th class="n">粉丝</th>${growthHead}<th class="n">${label}发帖</th><th class="n col-imp">${label}浏览</th><th class="n">${hRate}</th><th class="n">${hBm}</th><th class="n">${hDeep}</th><th class="n">${hTag}</th><th>${hViral}</th><th>状态/异常</th></tr></thead><tbody>${body}</tbody>${foot}</table></div>`;
   }
   function matrix(O, opts = {}) {
     const range = opts.range || '7d';
     const showHandle = opts.showHandle === true;
     const showNote = opts.showNote === true;
+    const showGrowth = opts.showGrowth === true;
     const slotScope = opts.slotScope || 'all';
     const slotLang = opts.slotLang || 'all';
     const slotMode = opts.slotMode || '24h';
@@ -307,25 +313,26 @@
     const algoPill = `<span class="st-chip scheduled anom-chip algo-pill" tabindex="0" data-tip-title="X 推荐算法参考权重" data-tip-badge="参考分值" data-tip-level="idle" data-tip-lines="${esc(JSON.stringify(ALGO_WEIGHT_LINES))}"><i>i</i>算法权重参考</span>`;
     const briefingHtml = renderBriefing(O.briefing);
     const tabs = `<div class="ctabs" style="margin:0">${[['1d', '当天'], ['7d', '近 7 天'], ['14d', '近 14 天'], ['30d', '近 30 天']].map(([key, text]) => `<button class="ct ${range === key ? 'on' : ''}" type="button" data-matrix-range="${key}">${text}</button>`).join('')}</div>`;
-    const controls = `<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:12px">${tabs}<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">${anomGuidePill}${algoPill}</div></div>`;
-    // 信息架构去重：大屏已呈现 4 张大盘总卡，矩阵顶部用一行轻量赛道胶囊带互补，首屏直奔矩阵账号明细表
+    const controls = `<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:6px">${tabs}<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">${anomGuidePill}${algoPill}</div></div>`;
+    // 按曝光加权汇总各赛道表现，收进表格底部作为清爽脚注（不夹在顶部与表格之间）
     const trackMap = new Map();
     for (const r of myRows) {
       const g = r.group || '其他';
-      const cur = trackMap.get(g) || { group: g, count: 0, imp: 0, posts: 0, engSum: 0, engCnt: 0 };
+      const cur = trackMap.get(g) || { group: g, count: 0, imp: 0, posts: 0, inter: 0 };
+      const imp = Number(r.impressions) || 0;
+      const inter = (Number(r.likes) || 0) + (Number(r.reposts) || 0) + (Number(r.replies) || 0) + (Number(r.quotes) || 0) + (Number(r.bookmarks) || 0);
       cur.count += 1;
-      cur.imp += Number(r.impressions) || 0;
+      cur.imp += imp;
       cur.posts += Number(r.posts) || 0;
-      if (r.engagementRate != null) { cur.engSum += Number(r.engagementRate); cur.engCnt += 1; }
+      cur.inter += inter;
       trackMap.set(g, cur);
     }
-    const trackChips = [...trackMap.values()]
-      .sort((a, b) => b.imp - a.imp)
-      .map(t => `<span class="mx-chip">${groupPill(t.group, 'matrix')}<span>${t.count} 号</span><span>浏览 <b>${esc(shortNum(t.imp))}</b></span><span>${t.posts} 帖</span>${t.engCnt ? `<span>互动 <b>${(t.engSum / t.engCnt).toFixed(1)}%</b></span>` : ''}</span>`);
-    if (sum.anomalyCount) {
-      trackChips.push(`<span class="mx-chip"><span class="mpill warn">${sum.anomalyCount} 个异常</span></span>`);
-    }
-    const matrixSummaryStrip = trackChips.length ? `<div class="mx-strip">${trackChips.join('')}</div>` : '';
+    const trackFooter = trackMap.size > 1
+      ? `<div class="track-strip" style="margin-top:10px;padding-top:10px"><span style="color:var(--t3);font-weight:500">分赛道小计</span>${[...trackMap.values()].sort((a, b) => b.imp - a.imp).map(t => {
+        const eng = t.imp > 0 ? `${(t.inter / t.imp * 100).toFixed(1)}%` : '–';
+        return `<span style="display:inline-flex;align-items:center;gap:6px">${groupPill(t.group, 'matrix')}<span>${t.count} 号 · 浏览 <b>${esc(shortNum(t.imp))}</b> · ${t.posts} 帖 · 互动 <b>${eng}</b></span></span>`;
+      }).join('')}</div>`
+      : '';
 
     const latestMs = myRows.reduce((m, r) => {
       const t = Date.parse(r.dataTime || r.lastSuccess || '');
@@ -335,11 +342,12 @@
     const isSyncing = Boolean(O.ops?.running);
     const idToggle = `<label class="swrow" style="gap:6px;margin:0"><input class="switch" type="checkbox" id="toggle-handle-id" ${showHandle ? 'checked' : ''}><span>显示账号 ID</span></label>`;
     const noteToggle = `<label class="swrow" style="gap:6px;margin:0"><input class="switch" type="checkbox" id="toggle-note-col" ${showNote ? 'checked' : ''}><span>显示人设备注</span></label>`;
+    const growthToggle = `<label class="swrow" style="gap:6px;margin:0"><input class="switch" type="checkbox" id="toggle-growth-col" ${showGrowth ? 'checked' : ''}><span>显示${esc(label)}涨粉</span></label>`;
     const refreshBtn = `<button class="btn" type="button" data-ops-sync="matrix" ${isSyncing ? 'disabled' : ''} style="padding:4px 12px;font-size:12px">${isSyncing ? '采集中…' : '↻ 刷新数据'}</button>`;
-    const matrixBar = `<div class="tbl-bar"><h2>矩阵账号</h2><div class="tbl-bar-r">${idToggle}${noteToggle}<span style="color:var(--t3)">${esc(latestUpdate)}</span>${refreshBtn}</div></div>`;
+    const matrixBar = `<div class="tbl-bar" style="margin-top:14px"><h2>矩阵账号</h2><div class="tbl-bar-r">${idToggle}${noteToggle}${growthToggle}<span style="color:var(--t3)">${esc(latestUpdate)}</span>${refreshBtn}</div></div>`;
 
     const myTablePanel = myRows.length
-      ? `<div class="panel">${buildAccountTable(myRows, sum, { showHandle, showNote, label })}</div>`
+      ? `<div class="panel">${buildAccountTable(myRows, sum, { showHandle, showNote, showGrowth, label })}${trackFooter}</div>`
       : '<div class="panel"><div class="empty" style="height:16vh">还没有观察账号。</div></div>';
 
     // 发帖时段热力图：标题直接用真实采集的账号数和帖子样本数说话
@@ -376,7 +384,7 @@
         </div>
       </summary>
       <div class="bench-fold-body">
-        ${buildAccountTable(benchRows, benchSum, { showHandle, showNote, label })}
+        ${buildAccountTable(benchRows, benchSum, { showHandle, showNote, showGrowth, label })}
       </div>
     </details>` : '';
 
@@ -407,7 +415,6 @@
 
     return `${briefingHtml}
       ${controls}
-      ${matrixSummaryStrip}
       ${matrixBar}
       ${myTablePanel}
       ${benchPanel}

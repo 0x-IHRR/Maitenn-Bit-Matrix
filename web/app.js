@@ -38,6 +38,10 @@ let showNote = (() => {
   try { return localStorage.getItem('xm_show_note') === '1'; }
   catch { return false; }
 })();
+let showGrowth = (() => {
+  try { return localStorage.getItem('xm_show_growth') === '1'; }
+  catch { return false; }
+})();
 const tile = (lab, val, sub = '', cls = '') => `<div class="panel tile ${cls}"><div class="lab">${lab}</div><div class="val">${val}</div>${sub ? `<div class="dl">${sub}</div>` : ''}</div>`;
 const sec = (title, note = '') => `<div class="sec"><h2>${title}</h2><span class="note">${note}</span></div>`;
 
@@ -57,7 +61,7 @@ function vScreen() {
   return Editorial.screen(S, { range: screenRange });
 }
 function vMatrix() {
-  const opts = { range: matrixRange, showHandle, showNote, slotScope, slotLang, slotMode, slotMetric, slotRange, fanMode: 'delta', fanHidden, benchOpen };
+  const opts = { range: matrixRange, showHandle, showNote, showGrowth, slotScope, slotLang, slotMode, slotMetric, slotRange, fanMode: 'delta', fanHidden, benchOpen };
   after = () => {
     Editorial.drawMatrix(S, opts);
     const fold = $('#bench-fold');
@@ -239,10 +243,10 @@ function vTraffic() {
       const cls = cmp.impressionsPct > 0 ? 'up' : (cmp.impressionsPct < 0 ? 'down' : 'flat');
       const arrow = cmp.impressionsPct > 0 ? '↑' : (cmp.impressionsPct < 0 ? '↓' : '→');
       const tip = `上${prevUnit}浏览：${Number(cmp.prevImpressions || 0).toLocaleString('zh-CN')}\n变化量：${cmp.impressions > 0 ? '+' : ''}${Number(cmp.impressions || 0).toLocaleString('zh-CN')}`;
-      return `<div><span class="mom ${cls}" data-tip="${esc(tip)}">${arrow} ${Math.abs(cmp.impressionsPct)}%</span></div>`;
+      return `<span class="mom ${cls}" data-tip="${esc(tip)}">${arrow} ${Math.abs(cmp.impressionsPct)}%</span>`;
     }
     if (cmp.prevImpressions === 0 && (cmp.impressions || 0) > 0) {
-      return `<div><span class="mom flat" data-tip="上${prevUnit}无曝光，本周期新起量">新起量</span></div>`;
+      return `<span class="mom flat" data-tip="上${prevUnit}无曝光，本周期新起量">新起量</span>`;
     }
     return '';
   };
@@ -280,7 +284,7 @@ function vTraffic() {
       <td class="n">${metricCell(row.followers)}</td>
       <td class="n">${growthCell(row.growth)}</td>
       <td class="n">${postCell}</td>
-      <td class="n"><div>${metricCell(row.impressions)}</div>${rowMomPill(row.compare)}</td>
+      <td class="n col-imp"><span class="num-mom"><span>${metricCell(row.impressions)}</span>${rowMomPill(row.compare)}</span></td>
       <td class="n">${row.engagementRate == null ? '<span style="color:var(--t3)">–</span>' : `${esc(row.engagementRate)}%`}</td>
       <td>${topCell}</td>
       <td>${viralChips({ absolute: row.viralAbsolute, relative: row.viralRelative })}</td>
@@ -297,7 +301,7 @@ function vTraffic() {
     <div class="grid g4">${tile('活跃 / 失效', `${fmt(report.accountsOnline)} / ${fmt(report.accountsDead)}`, `<span class="mpill">共 ${rows.length} 个矩阵号</span>`, 'accent-blue')}${tile(`${reportName(report.kind)}发帖`, fmt(report.posts), postSub, 'accent-indigo')}${tile(`${reportName(report.kind)}浏览`, metricText(report.impressions), impSub, 'accent-amber')}${fourthCard}</div>
     ${sec(`${reportName(report.kind)}明细`, viralChips({ absolute: report.viralAbsolute, relative: report.viralRelative }) || '按本周期浏览量降序')}
     <div class="panel">
-      <div class="tw"><table><thead><tr><th>账号</th><th>分组</th><th class="n">粉丝</th><th class="n">涨粉</th><th class="n">发帖</th><th class="n">浏览</th><th class="n">互动率</th><th>最高曝光帖</th><th>爆款</th>${medianHead}</tr></thead><tbody>${body}</tbody></table></div>
+      <div class="tw"><table><thead><tr><th>账号</th><th>分组</th><th class="n">粉丝</th><th class="n">涨粉</th><th class="n">发帖</th><th class="n col-imp">浏览</th><th class="n">互动率</th><th>最高曝光帖</th><th>爆款</th>${medianHead}</tr></thead><tbody>${body}</tbody></table></div>
       ${medianNote}
     </div>`;
 }
@@ -1563,6 +1567,12 @@ document.addEventListener('change', async (event) => {
   if (input.id === 'toggle-note-col') {
     showNote = input.checked;
     try { localStorage.setItem('xm_show_note', showNote ? '1' : '0'); } catch { /* 忽略隐私模式限制 */ }
+    render();
+    return;
+  }
+  if (input.id === 'toggle-growth-col') {
+    showGrowth = input.checked;
+    try { localStorage.setItem('xm_show_growth', showGrowth ? '1' : '0'); } catch { /* 忽略隐私模式限制 */ }
     render();
     return;
   }
