@@ -451,8 +451,9 @@ g.trend-col:hover .trend-bg{fill:rgba(79,70,229,.06)}
 .mpill.warn{background:var(--warn-bg);color:var(--warn);font-weight:600}
 .mpill.bad{background:var(--crit-bg);color:var(--crit);font-weight:600}
 .tile-kpi{position:relative}
-.tile-kpi .kpi-edit{position:absolute;top:12px;right:14px;font-size:11.5px;font-weight:500;color:var(--t3);transition:color .14s}
-.tile-kpi .kpi-edit:hover{color:var(--accent)}
+.tile-kpi .kpi-edit{position:absolute;top:12px;right:12px;display:inline-flex;align-items:center;gap:3px;padding:3px 9px;border-radius:999px;background:var(--info-bg);color:var(--info);font-size:11.5px;font-weight:600;line-height:1.3;transition:background .14s,color .14s,transform .14s}
+.tile-kpi .kpi-edit:hover{background:var(--accent);color:#fff;transform:translateY(-1px)}
+.tile-kpi .dl[data-tip]{cursor:help}
 .tile-kpi .kpi-mini-bar{width:100%;max-width:196px;height:6px;border-radius:999px;background:rgba(15,23,42,.07);overflow:hidden;margin-top:2px}
 .tile-kpi .kpi-mini-bar i{display:block;height:100%;border-radius:999px;background:linear-gradient(90deg,#4f46e5,#0071e3)}
 .tile-kpi .kpi-mini-bar.done i{background:linear-gradient(90deg,#15803d,#22c55e)}

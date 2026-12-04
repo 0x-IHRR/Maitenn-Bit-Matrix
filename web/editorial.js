@@ -996,11 +996,11 @@
     const dayMeta = `第 ${kpi.daysElapsed || 1}/${kpi.daysTotal || 30} 天 · 每月 ${kpi.cycleStartDay || 1} 号起算`;
     if (!kpi.configured) {
       const tip = `本月周期：${period}（${dayMeta}）\n当前累计曝光：${Number(kpi.actual || 0).toLocaleString('zh-CN')}（${kpi.postCount || 0} 帖）`;
-      return `<div class="panel tile tile-kpi accent-green" data-tip="${esc(tip)}">
+      return `<div class="panel tile tile-kpi accent-green">
         <a class="kpi-edit" href="#/system">设置目标</a>
         <div class="lab">本月曝光 KPI</div>
         <div class="val">${esc(Number(kpi.actual || 0).toLocaleString('zh-CN'))}</div>
-        <div class="dl"><span class="sub-pills"><span class="mpill">本周期 ${kpi.postCount || 0} 帖</span><span class="mpill">未设目标</span></span></div>
+        <div class="dl" data-tip="${esc(tip)}"><span class="sub-pills"><span class="mpill">本周期 ${kpi.postCount || 0} 帖</span><span class="mpill">未设目标</span></span></div>
       </div>`;
     }
     const pctNum = Number(kpi.pct || 0);
@@ -1019,11 +1019,11 @@
     const pillB = done
       ? `<span class="mpill">目标 ${esc(shortNum(kpi.target))}</span>`
       : `<span class="mpill">日均需 ${esc(shortNum(kpi.dailyNeeded))}</span>`;
-    return `<div class="panel tile tile-kpi accent-green" data-tip="${esc(tip)}">
+    return `<div class="panel tile tile-kpi accent-green">
       <a class="kpi-edit" href="#/system">调整</a>
       <div class="lab">本月曝光 KPI</div>
       <div class="val">${esc(Number(kpi.actual || 0).toLocaleString('zh-CN'))}</div>
-      <div class="dl">
+      <div class="dl" data-tip="${esc(tip)}">
         <div class="kpi-mini-bar ${done ? 'done' : ''}"><i style="width:${barW.toFixed(1)}%"></i></div>
         <span class="sub-pills">${pillA}${pillB}</span>
       </div>
@@ -1146,7 +1146,7 @@
       </div>`;
     }).join('');
 
-    const trendZoomBar = `<span class="zoom-bar"><button class="zoom-btn" type="button" data-trend-zoom="in" title="放大">+</button><button class="zoom-btn" type="button" data-trend-zoom="out" title="缩小">−</button></span> · <a href="#/matrix">完整矩阵 →</a>`;
+    const trendZoomBar = `<span class="zoom-bar"><button class="zoom-btn" type="button" data-trend-zoom="in" title="放大">+</button><button class="zoom-btn" type="button" data-trend-zoom="out" title="缩小">−</button></span>`;
 
     return `${rangeBar}
       ${cards}
