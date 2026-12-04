@@ -1145,7 +1145,7 @@
       </div>`;
     }).join('');
 
-    const trendZoomBar = `<span class="zoom-bar"><button class="zoom-btn" type="button" data-trend-zoom="in" title="放大">+</button><button class="zoom-btn" type="button" data-trend-zoom="out" title="缩小">−</button><button class="zoom-btn" type="button" data-trend-zoom="reset">重置</button></span> · <a href="#/matrix">完整矩阵 →</a>`;
+    const trendZoomBar = `<span class="zoom-bar"><button class="zoom-btn" type="button" data-trend-zoom="in" title="放大">+</button><button class="zoom-btn" type="button" data-trend-zoom="out" title="缩小">−</button></span> · <a href="#/matrix">完整矩阵 →</a>`;
 
     return `${rangeBar}
       ${cards}
@@ -1155,21 +1155,21 @@
           <div class="panel"><div class="chartbox zoom-box" id="c-trend"></div></div>
         </div>
         <div class="sc-col">
-          ${sec('异常雷达', flagged.length ? `${flagged.length} 个号需留意` : '全部正常')}
+          ${sec('异常雷达', '')}
           <div class="panel" style="padding:14px 16px"><div class="radar-list sc-scroll">${radarHtml}</div></div>
         </div>
       </div>
       <div class="sc-row">
         <div class="sc-col">
-          ${sec(`${label}曝光构成`, '前 5 账号占比')}
+          ${sec(`${label}曝光构成`, '')}
           <div class="panel"><div id="c-donut"></div></div>
         </div>
         <div class="sc-col">
-          ${sec(`${label}内容排行榜`, `Top ${periodPosts.length} · 点击看单帖`)}
+          ${sec(`${label}内容排行榜`, '点击看单帖')}
           <div class="panel" style="padding:14px 16px"><div class="radar-list sc-scroll">${topPostHtml}</div></div>
         </div>
       </div>
-      ${sec('账号 30 天每日曝光走势', '同尺比例 · 悬停查看每日曝光')}
+      ${sec('账号 30 天每日曝光走势', '')}
       <div class="sc-cards">${accCards}</div>`;
   }
   function drawDonut(view) {

@@ -858,7 +858,7 @@ function vSystem() {
       </details>
     </div>
 
-    ${sec('高级配置', '低频配置默认折叠收起，点击按需展开修改')}
+    ${sec('高级配置', '')}
     <details class="panel cfg-fold" ${foldAttr('mcp')}>
       <summary><div class="cfg-fold-hd"><h3>MCP 外部 AI 接入（Claude / Cursor / Codex / T3）</h3><span class="st-chip published"><i>✓</i>${(mcpInfo.tools || []).length || 6} 个工具就绪 · 对标隔离</span></div></summary>
       <div class="cfg-fold-body">
@@ -911,7 +911,7 @@ function vSystem() {
     </details>
 
     <details class="panel cfg-fold" ${foldAttr('ai')}>
-      <summary><div class="cfg-fold-hd"><h3>AI 分析接口配置（独立模式）</h3><span class="fine" style="margin:0">${aiSummary}</span></div></summary>
+      <summary><div class="cfg-fold-hd"><h3>AI API Key</h3><span class="fine" style="margin:0">${aiSummary}</span></div></summary>
       <div class="cfg-fold-body">
         <div class="btns" style="margin-bottom:8px">
           <button class="btn" type="button" data-ai-preset="deepseek">DeepSeek</button>
@@ -958,11 +958,10 @@ function vSystem() {
 
     <div class="sys-2col">
       <div class="panel sys-tasks">
-        <div class="ph"><h3>自动定时任务</h3><span class="note">macOS launchd</span></div>
+        <div class="ph"><h3>自动定时任务</h3></div>
         <div class="sys-scroll">
-          <div class="prow"><b>每天 09:35</b><span>自动采集矩阵早间档，刷新粉丝与帖子数据</span></div>
-          <div class="prow"><b>每天 10:05</b><span>自动采集参考对标号日档</span></div>
-          <div class="prow"><b>每天 21:35</b><span>自动采集矩阵晚间档，并在 21:00 后自动附发每日 Telegram 简报</span></div>
+          ${(syncSched.matrix || []).map(t => `<div class="prow"><b>每天 ${esc(t)}</b><span>自动采集矩阵账号，刷新粉丝与帖子数据</span></div>`).join('')}
+          ${(syncSched.benchmark || []).map(t => `<div class="prow"><b>每天 ${esc(t)}</b><span>自动采集参考对标号数据</span></div>`).join('')}
           <div class="prow"><b>每 1 分钟</b><span>服务端自动核对名单变更与每日数据库增量备份</span></div>
         </div>
       </div>
