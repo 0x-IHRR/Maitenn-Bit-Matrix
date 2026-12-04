@@ -8,7 +8,7 @@ import { ensureAccessKey } from './lib/auth.mjs';
 import { fetchAuthed } from './lib/client.mjs';
 import { parseQuickTunnelUrl, quickTunnelArgs, readTunnel, writeTunnelFiles } from './lib/tunnel.mjs';
 import { openDatabase } from './lib/db.mjs';
-import { buildPlan, readPlan, recordSkip, writePlan } from './lib/plan.mjs';
+import { buildPlan, readPlan, readSyncSchedule, recordSkip, writePlan } from './lib/plan.mjs';
 import { checkSearchVisibility, fetchPlan } from './lib/fetch.mjs';
 import { ingestRun } from './lib/ingest.mjs';
 import { dispatchAlerts, formatDailyDigest, readTelegramConfig, sendTelegramText, writeTelegramConfig } from './lib/notify.mjs';
@@ -253,6 +253,7 @@ export function runPlan(flags = {}) {
       dayLeft: quotaNumber(flags['day-left'] ?? saved.day_left),
       minuteLeft: quotaNumber(flags['minute-left'] ?? saved.minute_left),
       force: flags.force === true,
+      schedule: readSyncSchedule(cfg.dataDir),
     });
     const file = writePlan(cfg.dataDir, plan);
     recordSkip(db, plan);

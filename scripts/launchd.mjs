@@ -6,6 +6,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { assertSafeDataDir, ensureLayout, resolveConfig } from '../lib/config.mjs';
 import { SERVER_LABEL, SYNC_LABEL, serverPlist, syncPlist } from '../lib/plist.mjs';
+import { readSyncSchedule } from '../lib/plan.mjs';
 import { stopServer } from '../cli.mjs';
 
 export { serverPlist, syncPlist };
@@ -59,14 +60,15 @@ export function installLaunchd() {
   stopServer(cfg.dataDir);
   waitPidExit(path.join(cfg.dataDir, 'server.pid'), 3000);
 
+  const sched = readSyncSchedule(cfg.dataDir);
   fs.writeFileSync(serverFile, serverPlist(cfg), { mode: 0o644 });
-  fs.writeFileSync(syncFile, syncPlist(cfg), { mode: 0o644 });
+  fs.writeFileSync(syncFile, syncPlist(cfg, sched), { mode: 0o644 });
 
   if (!bootstrapWithRetry(uid, serverFile)) throw new Error(`加载 ${SERVER_LABEL} 失败`);
   if (!bootstrapWithRetry(uid, syncFile)) throw new Error(`加载 ${SYNC_LABEL} 失败`);
 
   console.log(`已安装并启动常驻服务：${serverFile}`);
-  console.log(`已安装定时抓取任务（每天 09:35 / 10:05 / 21:35）：${syncFile}`);
+  console.log(`已安装定时抓取任务（矩阵 ${sched.matrix.join(' / ')}，对标 ${sched.benchmark.join(' / ') || '无'}）：${syncFile}`);
 }
 
 export function uninstallLaunchd() {

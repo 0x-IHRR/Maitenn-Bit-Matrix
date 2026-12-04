@@ -15,11 +15,11 @@ import { computeKpiProgress, writeKpiConfig } from './lib/kpi.mjs';
 import { loadAccountAnalytics, loadAccountCurves, loadMatrixBundle, loadPausedAccounts, loadPosts, rangeSinceIso } from './lib/matrix-query.mjs';
 import { TOOL_DEFS } from './lib/mcp-tools.mjs';
 import { readTelegramConfig, sendTelegramText, writeTelegramConfig } from './lib/notify.mjs';
-import { buildDiagnosticsReport, createOpsController, getAutostartStatus, loadCalendarMonth, loadPostDetail, setAutostart } from './lib/ops.mjs';
+import { buildDiagnosticsReport, createOpsController, getAutostartStatus, loadCalendarMonth, loadPostDetail, saveSyncSchedule, setAutostart } from './lib/ops.mjs';
 import { applyReminderAction, dispatchDueRemindersToTelegram, evaluateReminders } from './lib/reminders.mjs';
 import { loadStoredReports, rebuildReports } from './lib/reports.mjs';
 import { backupDatabase } from './lib/backup.mjs';
-import { LIMITS } from './lib/plan.mjs';
+import { LIMITS, readSyncSchedule } from './lib/plan.mjs';
 import { shanghaiDate } from './lib/dates.mjs';
 import { healthIssues } from './lib/review.mjs';
 import { applyWatchAction, markChecking, readNotices, seedIfNew, syncWatchlist } from './lib/watchlist.mjs';
@@ -178,6 +178,7 @@ function statusBody(dataDir, db, opsState = null) {
     },
     reminders: evaluateReminders(dataDir, now),
     autostart: getAutostartStatus(),
+    syncSchedule: readSyncSchedule(dataDir),
     ops: opsState || { running: false, task: '', startedAt: '', finishedAt: '', lastResult: null, lastError: '', env: null },
     briefing: readBriefing(dataDir),
     reports: reportsFor(db, now),
@@ -391,6 +392,11 @@ export function createHandler({ appRoot, dataDir, key, db, twitterBin = 'twitter
         }
         if (body.action === 'autostart') {
           const result = setAutostart(body.enabled === true || body.enabled === 1, { dataDir, port });
+          invalidateCache();
+          return send(res, 200, result);
+        }
+        if (body.action === 'schedule') {
+          const result = saveSyncSchedule({ matrix: body.matrix, benchmark: body.benchmark }, { dataDir, port });
           invalidateCache();
           return send(res, 200, result);
         }

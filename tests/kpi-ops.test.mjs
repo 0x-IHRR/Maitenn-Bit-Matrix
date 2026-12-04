@@ -9,7 +9,9 @@ import { generateAiBriefing, readAiConfig, writeAiConfig } from '../lib/ai-brief
 import { buildHourlyHeatmap, detectAnomalies } from '../lib/insights.mjs';
 import { loadMatrixBundle, loadPausedAccounts } from '../lib/matrix-query.mjs';
 import { writeTelegramConfig } from '../lib/notify.mjs';
-import { getAutostartStatus, inspectTwitterEnv, loadCalendarMonth, loadPostDetail, setAutostart } from '../lib/ops.mjs';
+import { getAutostartStatus, inspectTwitterEnv, loadCalendarMonth, loadPostDetail, saveSyncSchedule, setAutostart } from '../lib/ops.mjs';
+import { dueWork, readSyncSchedule, writeSyncSchedule } from '../lib/plan.mjs';
+import { syncPlist } from '../lib/plist.mjs';
 import { buildReport } from '../lib/reports.mjs';
 import { applyReminderAction, dispatchDueRemindersToTelegram, evaluateReminders } from '../lib/reminders.mjs';
 import { pauseAccount, resumeAccount, setLifecycle, updateNote } from '../lib/watchlist.mjs';
@@ -487,5 +489,55 @@ test('按月日历懒加载、备注编辑、流量报剔除对标、搜索时�
   } finally {
     db.close();
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('复盘单号环比、收藏‰与自定义定时采集时段闭环', () => {
+  const dir = tempDir();
+  const agentsDir = tempDir();
+  const db = openDatabase(path.join(dir, 'monitor.db'));
+  const now = new Date('2026-12-04T06:00:00Z'); // 上海 14:00
+  try {
+    db.prepare(`INSERT INTO watchlist (handle, list, "group", display_name, enabled, status, updated_at, updated_by) VALUES ('m1', 'matrix', '短剧', '主力短剧', 1, 'ok', ?, 'test')`).run(now.toISOString());
+    const addPost = db.prepare(`INSERT INTO posts (post_id, handle, kind, created_at, text, url, first_seen, last_fetched) VALUES (?, 'm1', 'original', ?, ?, ?, ?, ?)`);
+    const addSnap = db.prepare(`INSERT INTO post_snapshots (post_id, run_id, source, fetched_at, impressions, likes, reposts, replies, quotes, bookmarks) VALUES (?, 'r1', 'A', ?, ?, 20, 2, 1, 0, ?)`);
+    // 前天 (12/2) 2000 浏览，昨天 (12/3) 3000 浏览 + 30 收藏 -> 单号浏览环比 +50%，收藏‰ = 10‰
+    addPost.run('p_prev', '2026-12-02T04:00:00Z', '前天帖', 'https://x.com/m1/status/p_prev', now.toISOString(), now.toISOString());
+    addSnap.run('p_prev', now.toISOString(), 2000, 10);
+    addPost.run('p_yest', '2026-12-03T04:00:00Z', '昨天帖', 'https://x.com/m1/status/p_yest', now.toISOString(), now.toISOString());
+    addSnap.run('p_yest', now.toISOString(), 3000, 30);
+
+    const dayRep = buildReport(db, 'day', now);
+    assert.equal(dayRep.rows[0].compare.impressions, 1000);
+    assert.equal(dayRep.rows[0].compare.impressionsPct, 50);
+    assert.equal(dayRep.rows[0].compare.prevImpressions, 2000);
+    assert.equal(dayRep.bookmarkPermille, 10);
+
+    // 定时采集时段读写、格式校验、dueWork 识别与 syncPlist 顺延 5 分钟生成
+    const defSched = readSyncSchedule(dir);
+    assert.deepEqual(defSched.matrix, ['09:30', '21:30']);
+    assert.equal(defSched.isDefault, true);
+    assert.throws(() => writeSyncSchedule(dir, { matrix: '25:99' }), /格式不对/);
+    assert.throws(() => writeSyncSchedule(dir, { matrix: [] }), /至少需要/);
+
+    const saved = saveSyncSchedule(
+      { matrix: '13:30, 09:30, 18:30', benchmark: '10:00' },
+      { dataDir: dir, port: 8791, agentsDir, skipLaunchctl: true },
+    );
+    assert.deepEqual(saved.schedule.matrix, ['09:30', '13:30', '18:30']);
+    assert.equal(saved.schedule.isDefault, false);
+
+    // 上海 14:00 时应识别 09:30、13:30 矩阵档与 10:00 对标档到期，18:30 未到期
+    const due = dueWork(db, now, saved.schedule);
+    assert.equal(due.slots.includes('2026-12-04#matrix-13:30'), true);
+    assert.equal(due.slots.includes('2026-12-04#matrix-18:30'), false);
+
+    const plist = syncPlist({ appRoot: '/tmp/app', dataDir: dir, port: 8791, twitterBin: 'twitter' }, saved.schedule);
+    assert.equal(plist.includes('<integer>13</integer>\n      <key>Minute</key>\n      <integer>35</integer>'), true);
+    assert.equal(plist.includes('<integer>18</integer>\n      <key>Minute</key>\n      <integer>35</integer>'), true);
+  } finally {
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(agentsDir, { recursive: true, force: true });
   }
 });

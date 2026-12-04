@@ -39,10 +39,26 @@ function healthNotices(h) {
 function statusLights(O) {
   const runs = O.runs || [];
   const lastRun = runs[0] || null;
-  const runState = !lastRun ? ['warn', '采集通道', '采集通道待运行：尚未执行过采集任务']
-    : lastRun.status === 'ok' ? ['ok', '采集通道', `采集通道正常\n最近完成：${when(lastRun.finished_at || lastRun.started_at)} · 入库 ${lastRun.posts_kept ?? 0} 帖`]
-      : lastRun.status === 'partial' ? ['warn', '采集通道', `采集通道部分完成\n最近运行：${when(lastRun.finished_at || lastRun.started_at)}${lastRun.note ? `\n说明：${lastRun.note}` : ''}`]
-        : ['bad', '采集通道', `采集通道异常\n最近失败：${when(lastRun.finished_at || lastRun.started_at)}${lastRun.note ? `\n原因：${lastRun.note}` : ''}`];
+  const isRunning = Boolean(O.ops?.running);
+  const runIso = lastRun?.finished_at || lastRun?.started_at || '';
+  const shortRunTime = (() => {
+    if (!runIso) return '';
+    const d = new Date(runIso);
+    if (isNaN(d)) return '';
+    const nowP = shanghaiParts(new Date());
+    const runP = shanghaiParts(d);
+    const pick = (parts, t) => parts.find(i => i.type === t)?.value || '';
+    const sameDay = pick(nowP, 'month') === pick(runP, 'month') && pick(nowP, 'day') === pick(runP, 'day');
+    return sameDay ? `${pick(runP, 'hour')}:${pick(runP, 'minute')}` : when(runIso);
+  })();
+  const sched = O.syncSchedule || { matrix: ['09:30', '21:30'], benchmark: ['10:00'] };
+  const schedHint = `每日定时采集：矩阵 ${(sched.matrix || []).join(' / ') || '未设'}${sched.benchmark?.length ? ` · 对标 ${sched.benchmark.join(' / ')}` : ''}`;
+  const runState = isRunning
+    ? ['ok', '采集中…', '后台正在执行只读采集，完成后页面将自动刷新']
+    : !lastRun ? ['warn', '尚未采集', `采集通道待运行：尚未执行过采集任务\n${schedHint}`]
+      : lastRun.status === 'ok' ? ['ok', `更新 ${shortRunTime || '正常'}`, `采集通道正常\n最近完成：${when(runIso)}（${ago(runIso)}）· 入库 ${lastRun.posts_kept ?? 0} 帖\n${schedHint}`]
+        : lastRun.status === 'partial' ? ['warn', `更新 ${shortRunTime || '部分'}`, `采集通道部分完成\n最近运行：${when(runIso)}（${ago(runIso)}）${lastRun.note ? `\n说明：${lastRun.note}` : ''}\n${schedHint}`]
+          : ['bad', `采集异常`, `采集通道异常\n最近失败：${when(runIso)}（${ago(runIso)}）${lastRun.note ? `\n原因：${lastRun.note}` : ''}\n${schedHint}`];
 
   const myRows = (O.matrixViews?.['7d']?.rows || O.matrix || []).filter(r => r.list !== 'benchmark');
   const total = myRows.length;
@@ -73,7 +89,7 @@ function topbar(O, on) {
   const nav = [
     ['#/screen', '大屏', 'screen'],
     ['#/matrix', '矩阵', 'matrix'],
-    ['#/traffic', '流量', 'traffic'],
+    ['#/traffic', '复盘', 'traffic'],
     ['#/calendar', '日历', 'calendar'],
     ['#/watchlist', '名单', 'watchlist'],
     ['#/system', '系统', 'system'],

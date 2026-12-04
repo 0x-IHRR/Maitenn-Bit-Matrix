@@ -307,18 +307,25 @@
     const algoPill = `<span class="st-chip scheduled anom-chip algo-pill" tabindex="0" data-tip-title="X 推荐算法参考权重" data-tip-badge="参考分值" data-tip-level="idle" data-tip-lines="${esc(JSON.stringify(ALGO_WEIGHT_LINES))}"><i>i</i>算法权重参考</span>`;
     const briefingHtml = renderBriefing(O.briefing);
     const tabs = `<div class="ctabs" style="margin:0">${[['1d', '当天'], ['7d', '近 7 天'], ['14d', '近 14 天'], ['30d', '近 30 天']].map(([key, text]) => `<button class="ct ${range === key ? 'on' : ''}" type="button" data-matrix-range="${key}">${text}</button>`).join('')}</div>`;
-    const controls = `<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:14px">${tabs}<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">${anomGuidePill}${algoPill}</div></div>`;
-    const rateSub = [
-      sum.engagementRate == null ? '' : `互动 ${esc(sum.engagementRate)}%`,
-      sum.bookmarkPermille == null ? '' : `藏 ${esc(Number(sum.bookmarkPermille).toFixed(2))}‰`,
-      sum.deepShare == null ? '' : `深互 ${esc(sum.deepShare)}%`,
-    ].filter(Boolean).join(' · ');
-    const viralChip = viralChips({ absolute: sum.viralAbsolute, relative: sum.viralRelative });
-    const postMom = sum.mom ? momBadge(sum.mom.postsPct, sum.mom.prevLabel, sum.mom.postsDelta, sum.mom.prevPosts) : '';
-    const impMom = sum.mom ? momBadge(sum.mom.impressionsPct, sum.mom.prevLabel, sum.mom.impressionsDelta, sum.mom.prevImpressions) : '';
-    const impSub = [impMom, [rateSub, viralChip].filter(Boolean).join(' · ')].filter(Boolean).map(s => `<div>${s}</div>`).join('');
-    const anomSub = sum.anomalyCount ? `${myRows.length} 个号 · ${sum.anomalyCount} 个异常提醒` : `${myRows.length} 个账号`;
-    const cards = `<div class="grid g4">${tile('总粉丝', num(sum.followers), anomSub, 'accent-blue')}${tile(`${label}涨粉`, delta(sum.growth), '', 'accent-green')}${tile(`${label}发帖`, num(sum.posts), postMom, 'accent-indigo')}${tile(`${label}浏览`, num(sum.impressions), impSub, 'accent-amber')}</div>`;
+    const controls = `<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:12px">${tabs}<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">${anomGuidePill}${algoPill}</div></div>`;
+    // 信息架构去重：大屏已呈现 4 张大盘总卡，矩阵顶部用一行轻量赛道胶囊带互补，首屏直奔矩阵账号明细表
+    const trackMap = new Map();
+    for (const r of myRows) {
+      const g = r.group || '其他';
+      const cur = trackMap.get(g) || { group: g, count: 0, imp: 0, posts: 0, engSum: 0, engCnt: 0 };
+      cur.count += 1;
+      cur.imp += Number(r.impressions) || 0;
+      cur.posts += Number(r.posts) || 0;
+      if (r.engagementRate != null) { cur.engSum += Number(r.engagementRate); cur.engCnt += 1; }
+      trackMap.set(g, cur);
+    }
+    const trackChips = [...trackMap.values()]
+      .sort((a, b) => b.imp - a.imp)
+      .map(t => `<span class="mx-chip">${groupPill(t.group, 'matrix')}<span>${t.count} 号</span><span>浏览 <b>${esc(shortNum(t.imp))}</b></span><span>${t.posts} 帖</span>${t.engCnt ? `<span>互动 <b>${(t.engSum / t.engCnt).toFixed(1)}%</b></span>` : ''}</span>`);
+    if (sum.anomalyCount) {
+      trackChips.push(`<span class="mx-chip"><span class="mpill warn">${sum.anomalyCount} 个异常</span></span>`);
+    }
+    const matrixSummaryStrip = trackChips.length ? `<div class="mx-strip">${trackChips.join('')}</div>` : '';
 
     const latestMs = myRows.reduce((m, r) => {
       const t = Date.parse(r.dataTime || r.lastSuccess || '');
@@ -400,7 +407,7 @@
 
     return `${briefingHtml}
       ${controls}
-      ${cards}
+      ${matrixSummaryStrip}
       ${matrixBar}
       ${myTablePanel}
       ${benchPanel}
@@ -708,89 +715,220 @@
     const mid = Math.floor(sorted.length / 2);
     return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
   }
-  function drawPostCharts(posts, baselines = {}) {
+  function drawPostCharts(posts, baselines = {}, opts = {}) {
     const barEl = document.querySelector('#c-post-bars');
     const quadEl = document.querySelector('#c-post-quad');
+    const kindCn = (k) => ({ original: '原创', quote: '引用', self_reply: '串推' }[k] || '帖子');
     if (barEl) {
       const recent = [...posts].slice(0, 20).reverse();
-      const width = barEl.clientWidth, height = barEl.clientHeight || 220;
+      const width = barEl.clientWidth, height = barEl.clientHeight || 226;
       if (!recent.length || width < 60) {
         barEl.innerHTML = '';
       } else {
         const baselineVals = recent.map(p => baselines[p.postId]).filter(v => typeof v === 'number');
         const peak = niceScale(Math.max(...recent.map(p => p.impressions || 0), ...baselineVals, 1));
-        const left = 48, right = 14, top = 20, bottom = 26;
+        const left = 50, right = 14, top = 26, bottom = 26;
         const plotW = width - left - right, plotH = height - top - bottom;
         const stepX = plotW / recent.length;
-        const barW = Math.max(6, Math.min(26, stepX * 0.65));
+        const barW = Math.max(8, Math.min(28, stepX * 0.64));
         const Y = (v) => top + plotH - (v / peak) * plotH;
-        const labelEvery = recent.length > 10 ? Math.ceil(recent.length / 6) : 1;
-        let svg = `<svg width="${width}" height="${height}">`;
+        const gid = 'pb' + Math.random().toString(36).slice(2, 7);
+        const hasViral = recent.some(p => p.viral?.absolute);
+        const hasLow = recent.some(p => {
+          const b = baselines[p.postId];
+          return typeof b === 'number' && b >= 500 && (p.impressions || 0) < b * 0.2;
+        });
+
+        let svg = `<svg width="${width}" height="${height}"><defs>
+          <linearGradient id="${gid}-norm" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4f46e5"/><stop offset="1" stop-color="#818cf8" stop-opacity=".62"/></linearGradient>
+          <linearGradient id="${gid}-viral" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e11d48"/><stop offset="1" stop-color="#fb7185" stop-opacity=".7"/></linearGradient>
+          <linearGradient id="${gid}-low" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#d97706"/><stop offset="1" stop-color="#fbbf24" stop-opacity=".65"/></linearGradient>
+        </defs>`;
+        // 水平网格线（3 档）
         for (const tick of [0, peak / 2, peak]) {
-          svg += `<line x1="${left}" x2="${width - right}" y1="${Y(tick).toFixed(1)}" y2="${Y(tick).toFixed(1)}" stroke="rgba(0,0,0,.07)"/>`;
-          svg += `<text x="${left - 6}" y="${(Y(tick) + 4).toFixed(1)}" text-anchor="end" style="font-size:11px;fill:var(--t3)">${esc(shortNum(tick))}</text>`;
+          const ty = Y(tick);
+          svg += `<line x1="${left}" x2="${width - right}" y1="${ty.toFixed(1)}" y2="${ty.toFixed(1)}" stroke="rgba(0,0,0,.07)"/>`;
+          svg += `<text x="${left - 7}" y="${(ty + 4).toFixed(1)}" text-anchor="end" style="font-size:11px;fill:var(--t3);font-variant-numeric:tabular-nums">${esc(shortNum(tick))}</text>`;
         }
+        // 顶部精炼图例
+        const legends = [];
+        if (baselineVals.length >= 2) legends.push(`<tspan fill="#ea580c">--- 滚动中位基线</tspan>`);
+        if (hasViral) legends.push(`<tspan fill="#e11d48">● 爆款(&gt;20万)</tspan>`);
+        if (hasLow) legends.push(`<tspan fill="#d97706">● 低于基线20%</tspan>`);
+        if (legends.length) {
+          svg += `<text x="${width - right}" y="13" text-anchor="end" style="font-size:10.5px">${legends.join('<tspan fill="var(--t3)">  ·  </tspan>')}</text>`;
+        }
+
         const linePts = [];
+        const baseDots = [];
+        let peakIdx = -1;
+        let peakVal = -1;
+        recent.forEach((p, i) => {
+          const v = p.impressions || 0;
+          if (v > peakVal) { peakVal = v; peakIdx = i; }
+        });
+
+        // 智能去重横轴日期：同一天多帖只标一次，且避免标签重叠
+        const minLabelGap = 44;
+        let lastLabelX = -999;
+        let lastLabelDay = '';
+
         recent.forEach((post, index) => {
           const cx = left + stepX * index + stepX / 2;
           const val = post.impressions || 0;
-          const h = Math.max(val > 0 ? 2 : 0, top + plotH - Y(val));
+          const h = Math.max(val > 0 ? 3 : 0, top + plotH - Y(val));
           const base = baselines[post.postId];
-          if (typeof base === 'number' && Number.isFinite(base)) linePts.push(`${cx.toFixed(1)},${Y(base).toFixed(1)}`);
-          const fill = post.viral?.absolute ? '#d70015' : (typeof base === 'number' && base >= 500 && val < base * 0.2 ? '#d97706' : '#4f46e5');
-          const tip = `${dayShort(post.createdAt)} · 浏览 ${val.toLocaleString('zh-CN')}${typeof base === 'number' ? ` · 滚动中位 ${base.toLocaleString('zh-CN')}` : ''} · 互动率 ${post.engagementRate == null ? '未获取' : `${post.engagementRate}%`} · ${(post.text || '').slice(0, 30)}`;
-          const href = safeUrl(post.url);
-          svg += `<g><title>${esc(tip)}</title>`;
-          if (href) svg += `<a href="${href}" target="_blank" rel="noopener noreferrer">`;
-          if (h > 0) svg += `<rect x="${(cx - barW / 2).toFixed(1)}" y="${(top + plotH - h).toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="3" fill="${fill}" opacity=".82"/>`;
-          if (href) svg += '</a>';
-          if (index % labelEvery === 0 || index === recent.length - 1) {
-            svg += `<text x="${cx.toFixed(1)}" y="${height - 8}" text-anchor="middle" style="font-size:11px;fill:var(--t3)">${esc(dayShort(post.createdAt))}</text>`;
+          const hasBase = typeof base === 'number' && Number.isFinite(base);
+          if (hasBase) {
+            const by = Y(base);
+            linePts.push(`${cx.toFixed(1)},${by.toFixed(1)}`);
+            baseDots.push({ x: cx, y: by });
+          }
+          const isViral = post.viral?.absolute === true;
+          const isLow = !isViral && hasBase && base >= 500 && val < base * 0.2;
+          const gradId = isViral ? `${gid}-viral` : (isLow ? `${gid}-low` : `${gid}-norm`);
+          const ratioStr = hasBase && base > 0 ? `（滚动中位 ${base.toLocaleString('zh-CN')} · ${(val / base).toFixed(2)}x）` : '';
+          const tipLines = [
+            `${post.createdAt ? when(post.createdAt) : '未知时间'} · ${kindCn(post.kind)}${isViral ? ' · 爆款' : (isLow ? ' · 低于基线' : '')}`,
+            `浏览：${val.toLocaleString('zh-CN')}${ratioStr}`,
+            `互动率：${post.engagementRate == null ? '未获取' : `${post.engagementRate}%`}${post.bookmarkPermille == null ? '' : ` · 藏 ${Number(post.bookmarkPermille).toFixed(2)}‰`}${post.deepShare == null ? '' : ` · 深互 ${post.deepShare}%`}`,
+            `赞 ${post.likes ?? '–'} · 转 ${post.reposts ?? '–'} · 评 ${post.replies ?? '–'} · 藏 ${post.bookmarks ?? '–'}`,
+            (post.text || '').replace(/\s+/g, ' ').slice(0, 42) || '无正文',
+            '点击查看单帖曲线详情',
+          ];
+          const detailHref = `#/post/${encodeURIComponent(post.postId)}`;
+          const bx = cx - barW / 2;
+          const byTop = top + plotH - h;
+          const rr = Math.min(4.5, h, barW / 2);
+
+          svg += `<g class="post-col"><a href="${detailHref}">`;
+          svg += `<rect class="post-bg" x="${(left + stepX * index).toFixed(1)}" y="${top}" width="${stepX.toFixed(1)}" height="${plotH}" rx="4" data-tip="${esc(tipLines.join('\n'))}"/>`;
+          if (h > 0) {
+            svg += `<path class="post-bar" d="M${bx.toFixed(1)},${(top + plotH).toFixed(1)} V${(byTop + rr).toFixed(1)} q0,${-rr} ${rr},${-rr} h${(barW - 2 * rr).toFixed(1)} q${rr},0 ${rr},${rr} V${(top + plotH).toFixed(1)} Z" fill="url(#${gradId})" opacity=".9" pointer-events="none"/>`;
+          }
+          if (index === peakIdx && val > 0) {
+            const labelY = Math.max(top + 10, byTop - 5);
+            svg += `<text x="${cx.toFixed(1)}" y="${labelY.toFixed(1)}" text-anchor="middle" style="font-size:10.5px;font-weight:600;fill:var(--t1)" pointer-events="none">${esc(shortNum(val))}</text>`;
+          }
+          svg += '</a>';
+
+          const day = dayShort(post.createdAt);
+          const isLast = index === recent.length - 1;
+          const canPrint = day && (
+            (day !== lastLabelDay && cx - lastLabelX >= minLabelGap)
+            || (isLast && day !== lastLabelDay && cx - lastLabelX >= 28)
+          );
+          if (canPrint) {
+            svg += `<text x="${cx.toFixed(1)}" y="${height - 8}" text-anchor="${isLast ? 'end' : 'middle'}" style="font-size:11px;fill:var(--t3)">${esc(day)}</text>`;
+            lastLabelX = cx;
+            lastLabelDay = day;
           }
           svg += '</g>';
         });
+
         if (linePts.length >= 2) {
-          svg += `<polyline points="${linePts.join(' ')}" fill="none" stroke="#ea580c" stroke-width="2" stroke-dasharray="5 3" stroke-linejoin="round"/>`;
-          svg += `<text x="${width - right - 2}" y="12" text-anchor="end" style="font-size:10.5px;fill:#ea580c">--- 滚动中位基线</text>`;
+          svg += `<polyline points="${linePts.join(' ')}" fill="none" stroke="#ea580c" stroke-width="2" stroke-dasharray="5 3" stroke-linejoin="round" pointer-events="none"/>`;
+          for (const d of baseDots) {
+            svg += `<circle cx="${d.x.toFixed(1)}" cy="${d.y.toFixed(1)}" r="2.4" fill="#fff" stroke="#ea580c" stroke-width="1.6" pointer-events="none"/>`;
+          }
         }
         barEl.innerHTML = svg + '</svg>';
       }
     }
+
     if (quadEl) {
       const pts = posts.filter(p => p.impressions != null && p.engagementRate != null);
-      const width = quadEl.clientWidth, height = quadEl.clientHeight || 220;
+      const width = quadEl.clientWidth, height = quadEl.clientHeight || 226;
       if (pts.length < 2 || width < 60) {
         quadEl.innerHTML = pts.length ? '' : '<div class="empty" style="height:180px">暂无可对比帖子</div>';
         return;
       }
+      const scale = opts.quadScale === 'linear' ? 'linear' : 'sqrt';
       const maxX = niceScale(Math.max(...pts.map(p => p.impressions), 10));
       const maxY = niceScale(Math.max(...pts.map(p => p.engagementRate), 2));
       const medX = medianOf(pts.map(p => p.impressions));
       const medY = medianOf(pts.map(p => p.engagementRate));
-      const left = 44, right = 18, top = 16, bottom = 26;
+      const left = 44, right = 18, top = 22, bottom = 28;
       const plotW = width - left - right, plotH = height - top - bottom;
-      const X = (v) => left + Math.min(1, v / maxX) * plotW;
-      const Y = (v) => top + plotH - Math.min(1, v / maxY) * plotH;
+      const normX = (v) => {
+        const clamped = Math.max(0, Math.min(maxX, v));
+        return scale === 'sqrt' ? Math.sqrt(clamped) / Math.sqrt(maxX) : clamped / maxX;
+      };
+      const X = (v) => left + normX(v) * plotW;
+      const Y = (v) => top + plotH - Math.min(1, Math.max(0, v) / maxY) * plotH;
+      const mx = X(medX), my = Y(medY);
+
+      // 收藏/深互动量映射到气泡半径（4.8px ~ 8.5px）
+      const deepMetric = (p) => (Number(p.bookmarks) || 0) + (Number(p.reposts) || 0) + (Number(p.replies) || 0);
+      const maxDeep = Math.max(...pts.map(deepMetric), 1);
+      const radiusOf = (p) => {
+        const ratio = Math.sqrt(deepMetric(p) / maxDeep);
+        return Math.round((4.8 + ratio * 3.5) * 10) / 10;
+      };
+
       let svg = `<svg width="${width}" height="${height}">`;
-      svg += `<rect x="${left}" y="${top}" width="${plotW}" height="${plotH}" fill="rgba(0,0,0,.015)" stroke="rgba(0,0,0,.08)"/>`;
-      svg += `<line x1="${X(medX).toFixed(1)}" x2="${X(medX).toFixed(1)}" y1="${top}" y2="${top + plotH}" stroke="rgba(0,0,0,.22)" stroke-dasharray="4 4"/>`;
-      svg += `<line x1="${left}" x2="${left + plotW}" y1="${Y(medY).toFixed(1)}" y2="${Y(medY).toFixed(1)}" stroke="rgba(0,0,0,.22)" stroke-dasharray="4 4"/>`;
-      svg += `<text x="${left - 6}" y="${top + 4}" text-anchor="end" style="font-size:11px;fill:var(--t3)">${esc(maxY)}%</text>`;
-      svg += `<text x="${left - 6}" y="${top + plotH}" text-anchor="end" style="font-size:11px;fill:var(--t3)">0%</text>`;
-      svg += `<text x="${left + plotW}" y="${height - 8}" text-anchor="end" style="font-size:11px;fill:var(--t3)">浏览 ${esc(shortNum(maxX))}</text>`;
-      svg += `<text x="${left + plotW - 4}" y="${top + 14}" text-anchor="end" style="font-size:10px;fill:#16a34a">高浏览·高互动</text>`;
-      svg += `<text x="${left + 4}" y="${top + 14}" text-anchor="start" style="font-size:10px;fill:#0071e3">低浏览·高互动</text>`;
-      for (const p of pts) {
+      // 四象限柔和语义底色
+      svg += `<rect x="${left}" y="${top}" width="${Math.max(0, mx - left).toFixed(1)}" height="${Math.max(0, my - top).toFixed(1)}" fill="rgba(0,113,227,.045)"/>`;
+      svg += `<rect x="${mx.toFixed(1)}" y="${top}" width="${Math.max(0, left + plotW - mx).toFixed(1)}" height="${Math.max(0, my - top).toFixed(1)}" fill="rgba(22,163,74,.055)"/>`;
+      svg += `<rect x="${left}" y="${my.toFixed(1)}" width="${Math.max(0, mx - left).toFixed(1)}" height="${Math.max(0, top + plotH - my).toFixed(1)}" fill="rgba(100,116,139,.035)"/>`;
+      svg += `<rect x="${mx.toFixed(1)}" y="${my.toFixed(1)}" width="${Math.max(0, left + plotW - mx).toFixed(1)}" height="${Math.max(0, top + plotH - my).toFixed(1)}" fill="rgba(217,119,6,.045)"/>`;
+      svg += `<rect x="${left}" y="${top}" width="${plotW}" height="${plotH}" fill="none" stroke="rgba(0,0,0,.09)" rx="4"/>`;
+
+      // 中位虚线
+      svg += `<line x1="${mx.toFixed(1)}" x2="${mx.toFixed(1)}" y1="${top}" y2="${top + plotH}" stroke="rgba(15,23,42,.24)" stroke-dasharray="4 4"/>`;
+      svg += `<line x1="${left}" x2="${left + plotW}" y1="${my.toFixed(1)}" y2="${my.toFixed(1)}" stroke="rgba(15,23,42,.24)" stroke-dasharray="4 4"/>`;
+
+      // 中位线数值直标
+      const medXLabelX = Math.max(left + 32, Math.min(left + plotW - 32, mx));
+      svg += `<text x="${medXLabelX.toFixed(1)}" y="${top - 6}" text-anchor="middle" style="font-size:10px;font-weight:600;fill:var(--t2)">中位 ${esc(shortNum(medX))}</text>`;
+      const medYLabelY = Math.max(top + 24, Math.min(top + plotH - 18, my - 4));
+      svg += `<text x="${left + plotW - 5}" y="${medYLabelY.toFixed(1)}" text-anchor="end" style="font-size:10px;font-weight:600;fill:var(--t2)">中位 ${esc(medY.toFixed(1))}%</text>`;
+
+      // Y 轴刻度（0% / 中档 / maxY%）
+      for (const yTick of [0, maxY / 2, maxY]) {
+        svg += `<text x="${left - 6}" y="${(Y(yTick) + 4).toFixed(1)}" text-anchor="end" style="font-size:11px;fill:var(--t3);font-variant-numeric:tabular-nums">${esc(Number(yTick.toFixed(1)))}%</text>`;
+      }
+      // X 轴刻度（0 / 视觉中点反算值 / maxX）
+      const midXVal = scale === 'sqrt' ? Math.round(maxX * 0.25) : Math.round(maxX * 0.5);
+      svg += `<text x="${left}" y="${height - 8}" text-anchor="start" style="font-size:11px;fill:var(--t3)">0</text>`;
+      svg += `<text x="${X(midXVal).toFixed(1)}" y="${height - 8}" text-anchor="middle" style="font-size:11px;fill:var(--t3)">${esc(shortNum(midXVal))}</text>`;
+      svg += `<text x="${left + plotW}" y="${height - 8}" text-anchor="end" style="font-size:11px;fill:var(--t3)">浏览 ${esc(shortNum(maxX))}${scale === 'sqrt' ? ' (展开)' : ''}</text>`;
+
+      // 四象限完整语义标签
+      svg += `<text x="${left + plotW - 6}" y="${top + 14}" text-anchor="end" style="font-size:10px;font-weight:600;fill:#15803d">高播高互 · 爆款模板</text>`;
+      svg += `<text x="${left + 6}" y="${top + 14}" text-anchor="start" style="font-size:10px;font-weight:600;fill:#0369a1">低播高互 · 潜力待推</text>`;
+      svg += `<text x="${left + plotW - 6}" y="${top + plotH - 6}" text-anchor="end" style="font-size:10px;font-weight:500;fill:#b45309">高播低互 · 缺互动钩子</text>`;
+      svg += `<text x="${left + 6}" y="${top + plotH - 6}" text-anchor="start" style="font-size:10px;font-weight:500;fill:#64748b">双低 · 待复盘</text>`;
+
+      // 气泡绘制（先画大气泡再画小气泡，防止小点被遮挡）
+      const sortedPts = [...pts].sort((a, b) => radiusOf(b) - radiusOf(a));
+      for (const p of sortedPts) {
         const hiX = p.impressions >= medX;
         const hiY = p.engagementRate >= medY;
-        const color = hiX && hiY ? '#16a34a' : (!hiX && hiY ? '#0071e3' : (hiX && !hiY ? '#d97706' : '#8e8e93'));
-        const tip = `${dayShort(p.createdAt)} · 浏览 ${p.impressions.toLocaleString('zh-CN')} · 互动率 ${p.engagementRate}% · 深互动 ${p.deepShare == null ? '未获取' : `${p.deepShare}%`} · ${(p.text || '').slice(0, 36)}`;
-        const href = safeUrl(p.url);
-        svg += `<g><title>${esc(tip)}</title>`;
-        if (href) svg += `<a href="${href}" target="_blank" rel="noopener noreferrer">`;
-        svg += `<circle cx="${X(p.impressions).toFixed(1)}" cy="${Y(p.engagementRate).toFixed(1)}" r="${p.viral?.absolute ? 6 : 4.5}" fill="${color}" stroke="#fff" stroke-width="1.5" opacity=".9"/>`;
-        if (href) svg += '</a>';
-        svg += '</g>';
+        const quadName = hiX && hiY ? '高播高互 · 爆款模板' : (!hiX && hiY ? '低播高互 · 潜力待推' : (hiX && !hiY ? '高播低互 · 缺互动钩子' : '双低 · 待复盘'));
+        const color = hiX && hiY ? '#16a34a' : (!hiX && hiY ? '#0071e3' : (hiX && !hiY ? '#d97706' : '#64748b'));
+        const px = X(p.impressions);
+        const py = Y(p.engagementRate);
+        const r = radiusOf(p);
+        const tipLines = [
+          `【${quadName}】`,
+          `${p.createdAt ? when(p.createdAt) : '未知时间'} · ${kindCn(p.kind)}${p.viral?.absolute ? ' · 爆款' : ''}`,
+          `浏览：${p.impressions.toLocaleString('zh-CN')} · 互动率：${p.engagementRate}%`,
+          `藏 ${p.bookmarkPermille == null ? '未获取' : `${Number(p.bookmarkPermille).toFixed(2)}‰`} · 深互动 ${p.deepShare == null ? '未获取' : `${p.deepShare}%`}（藏 ${p.bookmarks ?? '–'} · 转 ${p.reposts ?? '–'} · 评 ${p.replies ?? '–'}）`,
+          (p.text || '').replace(/\s+/g, ' ').slice(0, 42) || '无正文',
+          '点击查看单帖曲线详情',
+        ];
+        const detailHref = `#/post/${encodeURIComponent(p.postId)}`;
+
+        svg += `<g class="quad-pt">`;
+        // hover 十字定位线
+        svg += `<line class="quad-cross" x1="${px.toFixed(1)}" x2="${px.toFixed(1)}" y1="${top}" y2="${top + plotH}" stroke="${color}" stroke-opacity=".45" stroke-dasharray="3 3"/>`;
+        svg += `<line class="quad-cross" x1="${left}" x2="${left + plotW}" y1="${py.toFixed(1)}" y2="${py.toFixed(1)}" stroke="${color}" stroke-opacity=".45" stroke-dasharray="3 3"/>`;
+        svg += `<a href="${detailHref}">`;
+        svg += `<circle class="quad-halo" cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="${(r + (p.viral?.absolute ? 5 : 3.2)).toFixed(1)}" fill="${color}" pointer-events="none"/>`;
+        svg += `<circle class="quad-dot" cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="${r.toFixed(1)}" fill="${color}" stroke="#fff" stroke-width="1.6" pointer-events="none"/>`;
+        svg += `<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="12" fill="transparent" data-tip="${esc(tipLines.join('\n'))}"/>`;
+        svg += '</a></g>';
       }
       quadEl.innerHTML = svg + '</svg>';
     }
@@ -829,6 +967,45 @@
       <div class="kpi-bar ${done ? 'done' : ''}"><i style="width:${barW.toFixed(1)}%"></i></div>
     </div>`;
   }
+  function renderKpiTile(kpi) {
+    if (!kpi) return '';
+    const period = `${String(kpi.periodStart || '').slice(5)} ~ ${String(kpi.periodEnd || '').slice(5)}`;
+    const dayMeta = `第 ${kpi.daysElapsed || 1}/${kpi.daysTotal || 30} 天 · 每月 ${kpi.cycleStartDay || 1} 号起算`;
+    if (!kpi.configured) {
+      const tip = `本月周期：${period}（${dayMeta}）\n当前累计曝光：${Number(kpi.actual || 0).toLocaleString('zh-CN')}（${kpi.postCount || 0} 帖）`;
+      return `<div class="panel tile tile-kpi accent-green" data-tip="${esc(tip)}">
+        <a class="kpi-edit" href="#/system">设置目标</a>
+        <div class="lab">本月曝光 KPI</div>
+        <div class="val">${esc(Number(kpi.actual || 0).toLocaleString('zh-CN'))}</div>
+        <div class="dl"><span class="sub-pills"><span class="mpill">本周期 ${kpi.postCount || 0} 帖</span><span class="mpill">未设目标</span></span></div>
+      </div>`;
+    }
+    const pctNum = Number(kpi.pct || 0);
+    const barW = Math.min(100, Math.max(pctNum > 0 ? 2 : 0, pctNum));
+    const done = kpi.exceeded > 0 || kpi.remaining === 0;
+    const tip = [
+      `本月周期：${period}（${dayMeta}）`,
+      `当前累计：${Number(kpi.actual || 0).toLocaleString('zh-CN')} / 目标 ${Number(kpi.target || 0).toLocaleString('zh-CN')}`,
+      done
+        ? `已超额完成 +${Number(kpi.exceeded || 0).toLocaleString('zh-CN')}（${pctNum.toFixed(1)}%）`
+        : `已完成 ${pctNum.toFixed(1)}% · 还差 ${Number(kpi.remaining || 0).toLocaleString('zh-CN')} · 日均需 ${Number(kpi.dailyNeeded || 0).toLocaleString('zh-CN')}`,
+    ].join('\n');
+    const pillA = done
+      ? `<span class="mpill ok">达标 ${esc(pctNum.toFixed(1))}%</span>`
+      : `<span class="mpill warn">${esc(pctNum.toFixed(1))}%</span>`;
+    const pillB = done
+      ? `<span class="mpill">目标 ${esc(shortNum(kpi.target))}</span>`
+      : `<span class="mpill">日均需 ${esc(shortNum(kpi.dailyNeeded))}</span>`;
+    return `<div class="panel tile tile-kpi accent-green" data-tip="${esc(tip)}">
+      <a class="kpi-edit" href="#/system">调整</a>
+      <div class="lab">本月曝光 KPI</div>
+      <div class="val">${esc(Number(kpi.actual || 0).toLocaleString('zh-CN'))}</div>
+      <div class="dl">
+        <div class="kpi-mini-bar ${done ? 'done' : ''}"><i style="width:${barW.toFixed(1)}%"></i></div>
+        <span class="sub-pills">${pillA}${pillB}</span>
+      </div>
+    </div>`;
+  }
   function rankBadge(idx) {
     if (idx === 0) return '<span class="rank-badge r1" title="冠军">1</span>';
     if (idx === 1) return '<span class="rank-badge r2" title="亚军">2</span>';
@@ -844,28 +1021,54 @@
     const sumCur = vCur.summary || {};
     const sum30 = v30.summary || {};
     const label = vCur.label || '近 7 天';
-    const kpiHtml = renderKpiCard(O.kpi);
 
     if (!myCur.length) {
-      return `${kpiHtml}
-        <div class="panel"><div class="site-off empty" style="height:36vh">还没有观察账号。</div></div>`;
+      return `<div class="panel"><div class="site-off empty" style="height:36vh">还没有观察账号。</div></div>`;
     }
 
+    const latestDataMs = myCur.reduce((m, r) => {
+      const t = Date.parse(r.dataTime || r.lastSuccess || '');
+      return Number.isFinite(t) && t > m ? t : m;
+    }, 0);
+    const lastRun = (O.runs || [])[0] || null;
+    const lastRunMs = Date.parse(lastRun?.finished_at || lastRun?.started_at || '');
+    const updateMs = Math.max(latestDataMs || 0, Number.isFinite(lastRunMs) ? lastRunMs : 0);
+    const updateIso = updateMs ? new Date(updateMs).toISOString() : '';
+    const isSyncing = Boolean(O.ops?.running);
+    const ageHours = updateMs ? (Date.now() - updateMs) / 3600e3 : Infinity;
+    const freshCls = isSyncing ? 'mid' : (!updateMs ? 'warn' : (lastRun?.status === 'failed' ? 'bad' : (ageHours <= 6 ? 'ok' : (ageHours <= 18 ? 'mid' : 'warn'))));
+    const freshText = isSyncing
+      ? '后台正在采集最新数据…'
+      : (updateIso ? `最近更新 ${when(updateIso)}（${ago(updateIso)}）` : '尚未采集数据');
+    const sched = O.syncSchedule || { matrix: ['09:30', '21:30'], benchmark: ['10:00'] };
+    const schedLine = `每日自动定时采集：矩阵 ${(sched.matrix || []).join(' / ') || '未设'}${sched.benchmark?.length ? ` · 对标 ${sched.benchmark.join(' / ')}` : ''}（上海时间）`;
+    const freshTip = [
+      updateIso ? `数据更新时间：${when(updateIso)}（${ago(updateIso)}）` : '尚未完成首次数据采集',
+      lastRun ? `最近任务状态：${lastRun.status === 'ok' ? '成功' : (lastRun.status === 'partial' ? '部分完成' : lastRun.status)}${lastRun.posts_kept != null ? ` · 入库 ${lastRun.posts_kept} 帖` : ''}` : '',
+      schedLine,
+      '点击右侧「刷新数据」可随时手动触发最新采集（系统页可自定义定时时段）',
+    ].filter(Boolean).join('\n');
+    const freshIndicator = isSyncing
+      ? `<span class="fresh-pill" data-tip="${esc(freshTip)}"><span class="spin-dot" style="width:11px;height:11px"></span><span>${esc(freshText)}</span></span>`
+      : `<span class="fresh-pill" data-tip="${esc(freshTip)}"><i class="fresh-dot ${freshCls}"></i><span>${esc(freshText)}</span></span>`;
+    const refreshBtn = `<button class="btn" type="button" data-ops-sync="matrix" ${isSyncing ? 'disabled' : ''} style="padding:4px 12px;font-size:12px">${isSyncing ? '采集中…' : '↻ 刷新数据'}</button>`;
     const rangeTabs = `<div class="ctabs" style="margin:0">${[['1d', '当天'], ['7d', '近 7 天'], ['14d', '近 14 天'], ['30d', '近 30 天']].map(([k, t]) => `<button class="ct ${range === k ? 'on' : ''}" type="button" data-screen-range="${k}">${t}</button>`).join('')}</div>`;
-    const rangeBar = `<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin:0 0 12px">${rangeTabs}<span class="fine" style="margin:0">全局切换大屏统计周期 · 趋势图支持双指/滚轮缩放与左右拖动</span></div>`;
+    const rangeBar = `<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin:0 0 12px">${rangeTabs}<div class="fresh-bar">${freshIndicator}${refreshBtn}</div></div>`;
 
-    const rateSub = [
-      sumCur.engagementRate == null ? '' : `互动 ${esc(sumCur.engagementRate)}%`,
-      sumCur.bookmarkPermille == null ? '' : `藏 ${esc(Number(sumCur.bookmarkPermille).toFixed(2))}‰`,
-      sumCur.deepShare == null ? '' : `深互 ${esc(sumCur.deepShare)}%`,
-    ].filter(Boolean).join(' · ');
+    const ratePills = [
+      sumCur.engagementRate == null ? '' : `<span class="mpill">互动 ${esc(sumCur.engagementRate)}%</span>`,
+      sumCur.bookmarkPermille == null ? '' : `<span class="mpill">藏 ${esc(Number(sumCur.bookmarkPermille).toFixed(2))}‰</span>`,
+      sumCur.deepShare == null ? '' : `<span class="mpill">深互 ${esc(sumCur.deepShare)}%</span>`,
+    ].filter(Boolean).join('');
     const postMom = sumCur.mom ? momBadge(sumCur.mom.postsPct, sumCur.mom.prevLabel, sumCur.mom.postsDelta, sumCur.mom.prevPosts) : '';
     const impMom = sumCur.mom ? momBadge(sumCur.mom.impressionsPct, sumCur.mom.prevLabel, sumCur.mom.impressionsDelta, sumCur.mom.prevImpressions) : '';
-    const imp30Mom = sum30.mom ? momBadge(sum30.mom.impressionsPct, sum30.mom.prevLabel, sum30.mom.impressionsDelta, sum30.mom.prevImpressions) : '';
-    const postSub = [postMom, range !== '30d' ? `近 30 天 ${num(sum30.posts)} 帖` : ''].filter(Boolean).map(s => `<div>${s}</div>`).join('');
-    const impSub = [impMom, rateSub].filter(Boolean).map(s => `<div>${s}</div>`).join('');
-    const imp30Sub = [imp30Mom, sumCur.anomalyCount ? `${sumCur.anomalyCount} 个异常提醒` : '状态平稳'].filter(Boolean).map(s => `<div>${s}</div>`).join('');
-    const cards = `<div class="grid g4">${tile('总粉丝', num(sumCur.followers), `${myCur.length} 个号`, 'accent-blue')}${tile(`${label}发帖`, num(sumCur.posts), postSub, 'accent-indigo')}${tile(`${label}浏览`, num(sumCur.impressions), impSub, 'accent-amber')}${tile('近 30 天浏览', num(sum30.impressions), imp30Sub, 'accent-green')}</div>`;
+    const fanSub = `<span class="sub-pills"><span class="mpill">${myCur.length} 个号</span>${sumCur.anomalyCount ? `<span class="mpill warn">${sumCur.anomalyCount} 异常</span>` : '<span class="mpill ok">全正常</span>'}</span>`;
+    const postSub = [postMom, range !== '30d' ? `<span class="mpill">30 天 ${num(sum30.posts)} 帖</span>` : ''].filter(Boolean).map(s => `<div>${s}</div>`).join('');
+    const impSub = [impMom, ratePills ? `<div class="sub-pills">${ratePills}</div>` : ''].filter(Boolean).map(s => `<div>${s}</div>`).join('');
+    const kpiTile = O.kpi
+      ? renderKpiTile(O.kpi)
+      : tile('近 30 天浏览', num(sum30.impressions), sumCur.anomalyCount ? `<span class="mpill warn">${sumCur.anomalyCount} 异常</span>` : '<span class="mpill ok">状态平稳</span>', 'accent-green');
+    const cards = `<div class="grid g4">${tile('总粉丝', num(sumCur.followers), fanSub, 'accent-blue')}${tile(`${label}发帖`, num(sumCur.posts), postSub, 'accent-indigo')}${tile(`${label}浏览`, num(sumCur.impressions), impSub, 'accent-amber')}${kpiTile}</div>`;
 
     // 异常雷达（可上下滑动，容纳任意多账号）
     const flagged = myCur.filter(r => (r.anomalies || []).length || (r.gap && r.gap !== '养号中'));
@@ -922,8 +1125,7 @@
 
     const trendZoomBar = `<span class="zoom-bar"><button class="zoom-btn" type="button" data-trend-zoom="in" title="放大">+</button><button class="zoom-btn" type="button" data-trend-zoom="out" title="缩小">−</button><button class="zoom-btn" type="button" data-trend-zoom="reset">重置</button></span> · <a href="#/matrix">完整矩阵 →</a>`;
 
-    return `${kpiHtml}
-      ${rangeBar}
+    return `${rangeBar}
       ${cards}
       <div class="sc-row">
         <div class="sc-col">
@@ -931,21 +1133,21 @@
           <div class="panel"><div class="chartbox zoom-box" id="c-trend"></div></div>
         </div>
         <div class="sc-col">
-          ${sec('异常雷达', flagged.length ? `${flagged.length} 个号需留意 · 可上下滑动` : '全部正常')}
+          ${sec('异常雷达', flagged.length ? `${flagged.length} 个号需留意` : '全部正常')}
           <div class="panel" style="padding:14px 16px"><div class="radar-list sc-scroll">${radarHtml}</div></div>
         </div>
       </div>
       <div class="sc-row">
         <div class="sc-col">
-          ${sec(`${label}曝光构成`, '前 5 占比 · 其余收纳进「其他」悬停看明细')}
+          ${sec(`${label}曝光构成`, '前 5 账号占比')}
           <div class="panel"><div id="c-donut"></div></div>
         </div>
         <div class="sc-col">
-          ${sec(`${label}内容排行榜`, `${periodPosts.length} 条 · 点击看单帖 · 可上下滑动`)}
+          ${sec(`${label}内容排行榜`, `Top ${periodPosts.length} · 点击看单帖`)}
           <div class="panel" style="padding:14px 16px"><div class="radar-list sc-scroll">${topPostHtml}</div></div>
         </div>
       </div>
-      ${sec('账号 30 天每日曝光走势', '按真实曝光量级同尺缩放（保底刻度 2 万），高起量与低迷一目了然 · 点击进单号页')}
+      ${sec('账号 30 天每日曝光走势', '同尺比例 · 悬停查看每日曝光')}
       <div class="sc-cards">${accCards}</div>`;
   }
   function drawDonut(view) {
@@ -1038,7 +1240,6 @@
     const stepW = (width - padX * 2) / Math.max(pts.length, 1);
     let svg = `<svg width="${width}" height="${height}"><defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${color}" stop-opacity=".28"/><stop offset="100%" stop-color="${color}" stop-opacity=".02"/></linearGradient></defs>`;
     svg += `<line x1="${padX}" x2="${width - padX}" y1="${padT}" y2="${padT}" stroke="rgba(0,0,0,.05)" stroke-dasharray="3 3"/>`;
-    svg += `<text x="${width - padX}" y="10" text-anchor="end" style="font-size:9.5px;fill:var(--t3)">单日峰值 ${esc(shortNum(rawPeak))} / 尺 ${esc(shortNum(scaleMax))}</text>`;
     svg += `<polygon points="${areaPts}" fill="url(#${gid})"/>`;
     svg += `<polyline points="${linePts}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
     const last = pts[pts.length - 1];
@@ -1092,7 +1293,7 @@
       svg += `<line x1="${left}" x2="${width - right}" y1="${Y(tick).toFixed(1)}" y2="${Y(tick).toFixed(1)}" stroke="rgba(0,0,0,.07)"/>`;
       svg += `<text x="${left - 6}" y="${(Y(tick) + 4).toFixed(1)}" text-anchor="end" style="font-size:11px;fill:var(--t3)">${esc(Number(Math.round(tick)).toLocaleString('zh-CN'))}</text>`;
     }
-    const deltaText = pts.length >= 2 ? `采样区间净增 ${pts[pts.length - 1].impressions - pts[0].impressions >= 0 ? '+' : ''}${Number(pts[pts.length - 1].impressions - pts[0].impressions).toLocaleString('zh-CN')} · ${pts.length} 次采样` : '目前仅 1 次采样，后续每轮自动追加小时级走势点';
+    const deltaText = pts.length >= 2 ? `采样区间净增 ${pts[pts.length - 1].impressions - pts[0].impressions >= 0 ? '+' : ''}${Number(pts[pts.length - 1].impressions - pts[0].impressions).toLocaleString('zh-CN')} · ${pts.length} 次采样` : '目前仅 1 次采样，后续每轮定时或手动采集追加采样点';
     const medNote = peerMedian != null ? ` · 同号中位 ${shortNum(peerMedian)}` : '';
     svg += `<text x="${width - right}" y="13" text-anchor="end" style="font-size:11px;fill:var(--t2)">${esc(deltaText + medNote)}</text>`;
     if (pts.length >= 2) {
