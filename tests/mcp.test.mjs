@@ -27,9 +27,18 @@ test('MCP 6 个工具均能正确读取矩阵/对标/热力图并写入首页运
     addPost.run('p2', 'b1', '2026-12-02T14:00:00Z', '来评论一下 #短剧', 'https://x.com/b1/status/p2', now.toISOString(), now.toISOString());
     addSnap.run('p2', now.toISOString(), 50000, 1000, 80, 10, 800);
 
+    // 默认严格隔离：get_matrix_overview 默认只返回矩阵账号，不含对标号
     const overview = await executeTool('get_matrix_overview', { range: '30d' }, { db, dataDir: dir, now });
-    assert.equal(overview.accounts.length, 2);
-    assert.equal(overview.summary.posts, 2);
+    assert.equal(overview.list, 'matrix');
+    assert.equal(overview.accounts.length, 1);
+    assert.equal(overview.accounts[0].handle, 'm1');
+    assert.equal(overview.summary.posts, 1);
+    assert.equal(Boolean(overview.summary.mom), true);
+
+    // 显式传 list='benchmark' 才返回对标号
+    const benchOverview = await executeTool('get_matrix_overview', { range: '30d', list: 'benchmark' }, { db, dataDir: dir, now });
+    assert.equal(benchOverview.accounts.length, 1);
+    assert.equal(benchOverview.accounts[0].handle, 'b1');
 
     const detail = await executeTool('get_account_detail', { handle: '越界短剧' }, { db, dataDir: dir, now });
     assert.equal(detail.account.handle, 'm1');

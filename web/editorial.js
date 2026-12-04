@@ -195,10 +195,28 @@
     '点赞 (+0.5)：基础反馈，单靠点赞很难撬动大流量',
     '风险红线：正文直贴外链易降权；断更 ≥ 3 天后单日连发 ≥ 6 帖易触发风控',
   ];
+  function momBadge(pct, prevLabel, deltaVal, prevVal, compact = false) {
+    if (pct != null && Number.isFinite(pct)) {
+      const cls = pct > 0 ? 'up' : (pct < 0 ? 'down' : 'flat');
+      const arrow = pct > 0 ? '↑ ' : (pct < 0 ? '↓ ' : '');
+      const sign = pct > 0 ? '+' : '';
+      const dStr = deltaVal == null ? '' : `${deltaVal > 0 ? '+' : ''}${Number(deltaVal).toLocaleString('zh-CN')}`;
+      const tip = `较${prevLabel}（基线 ${Number(prevVal || 0).toLocaleString('zh-CN')}）变化 ${dStr}（${sign}${pct}%）`;
+      const numTxt = pct >= 999 ? `${((pct + 100) / 100).toFixed(1)}x` : `${sign}${pct}%`;
+      const txt = compact ? `${arrow}${numTxt}` : `较${prevLabel} ${arrow}${numTxt}`;
+      return `<span class="mom ${cls}" data-tip="${esc(tip)}">${txt}</span>`;
+    }
+    if (!compact && deltaVal != null && deltaVal > 0) {
+      return `<span class="mom flat" data-tip="上一周期（${esc(prevLabel)}）暂无基线数据">较${esc(prevLabel)} 新起量</span>`;
+    }
+    return '';
+  }
   function buildAccountTable(listRows, sum, { showHandle, label }) {
     const idHead = showHandle ? '<th>账号 ID</th>' : '';
     const viralChip = viralChips({ absolute: sum.viralAbsolute, relative: sum.viralRelative });
-    const body = listRows.map(row => `<tr>
+    const body = listRows.map(row => {
+      const impMom = row.mom ? momBadge(row.mom.impressionsPct, row.mom.prevLabel, row.mom.impressionsDelta, row.mom.prevImpressions, true) : '';
+      return `<tr>
       <td><a href="#/posts/${encodeURIComponent(row.identity)}"><b>${esc(accountTitle(row))}</b></a></td>
       ${showHandle ? `<td class="fine">@${esc(row.identity)}</td>` : ''}
       <td>${groupPill(row.group, row.list)}</td>
@@ -206,7 +224,7 @@
       <td class="n">${marked(row.followers, row)}</td>
       <td class="n">${row.growth == null ? marked(null, row) : `${delta(row.growth)}${row.dataTime ? `<div class="fine">${when(row.dataTime)}</div>` : ''}`}</td>
       <td class="n">${marked(row.posts, row)}</td>
-      <td class="n">${marked(row.impressions, row)}</td>
+      <td class="n">${marked(row.impressions, row)}${impMom ? `<div style="margin-top:3px">${impMom}</div>` : ''}</td>
       <td class="n">${marked(row.engagementRate, row, row.engagementRate == null ? '' : '%')}</td>
       <td class="n">${permilleText(row.bookmarkPermille)}</td>
       <td class="n">${num(row.deepShare, '%')}</td>
@@ -214,7 +232,9 @@
       <td>${viralCell(row)}</td>
       <td>${stamp(row.dataTime || row.lastSuccess)}</td>
       <td>${anomalyChips(row.anomalies, row.gap)}</td>
-    </tr>`).join('');
+    </tr>`;
+    }).join('');
+    const sumMom = sum.mom ? momBadge(sum.mom.impressionsPct, sum.mom.prevLabel, sum.mom.impressionsDelta, sum.mom.prevImpressions, true) : '';
     const foot = `<tfoot><tr style="font-weight:600;background:rgba(0,0,0,.025)">
       <td>合计</td>
       ${showHandle ? '<td></td>' : ''}
@@ -223,7 +243,7 @@
       <td class="n">${num(sum.followers)}</td>
       <td class="n">${delta(sum.growth)}</td>
       <td class="n">${num(sum.posts)}</td>
-      <td class="n">${num(sum.impressions)}</td>
+      <td class="n">${num(sum.impressions)}${sumMom ? `<div style="margin-top:3px">${sumMom}</div>` : ''}</td>
       <td class="n">${num(sum.engagementRate, '%')}</td>
       <td class="n">${permilleText(sum.bookmarkPermille)}</td>
       <td class="n">${num(sum.deepShare, '%')}</td>
@@ -237,7 +257,6 @@
   function matrix(O, opts = {}) {
     const range = opts.range || '7d';
     const showHandle = opts.showHandle === true;
-    const slotScope = opts.slotScope || 'all';
     const slotLang = opts.slotLang || 'all';
     const slotMode = opts.slotMode || '24h';
     const slotRange = opts.slotRange === '7d' ? '7d' : '30d';
@@ -245,8 +264,7 @@
     const view = viewOf(O, range);
     const allRows = view.rows || [];
     if (!allRows.length) {
-      return `<div class="h1">矩阵</div>
-        <div class="panel"><div class="site-off empty" style="height:36vh">还没有观察账号。</div></div>`;
+      return `<div class="panel"><div class="site-off empty" style="height:36vh">还没有观察账号。</div></div>`;
     }
     const myRows = allRows.filter(r => r.list !== 'benchmark');
     const benchRows = allRows.filter(r => r.list === 'benchmark');
@@ -264,14 +282,32 @@
       sum.deepShare == null ? '' : `深互 ${esc(sum.deepShare)}%`,
     ].filter(Boolean).join(' · ');
     const viralChip = viralChips({ absolute: sum.viralAbsolute, relative: sum.viralRelative });
-    const impSub = [rateSub, viralChip].filter(Boolean).join(' · ');
-    const anomSub = sum.anomalyCount ? `自有 ${myRows.length} 个号 · ${sum.anomalyCount} 个异常提醒` : `自有 ${myRows.length} 个账号`;
-    const cards = `<div class="grid g4">${tile('自有总粉丝', num(sum.followers), anomSub, 'accent-blue')}${tile(`自有${label}涨粉`, delta(sum.growth), '', 'accent-green')}${tile(`自有${label}发帖`, num(sum.posts), '', 'accent-indigo')}${tile(`自有${label}浏览`, num(sum.impressions), impSub, 'accent-amber')}</div>`;
+    const postMom = sum.mom ? momBadge(sum.mom.postsPct, sum.mom.prevLabel, sum.mom.postsDelta, sum.mom.prevPosts) : '';
+    const impMom = sum.mom ? momBadge(sum.mom.impressionsPct, sum.mom.prevLabel, sum.mom.impressionsDelta, sum.mom.prevImpressions) : '';
+    const impSub = [impMom, rateSub, viralChip].filter(Boolean).join(' · ');
+    const anomSub = sum.anomalyCount ? `${myRows.length} 个号 · ${sum.anomalyCount} 个异常提醒` : `${myRows.length} 个账号`;
+    const cards = `<div class="grid g4">${tile('总粉丝', num(sum.followers), anomSub, 'accent-blue')}${tile(`${label}涨粉`, delta(sum.growth), '', 'accent-green')}${tile(`${label}发帖`, num(sum.posts), postMom, 'accent-indigo')}${tile(`${label}浏览`, num(sum.impressions), impSub, 'accent-amber')}</div>`;
 
     const myTablePanel = myRows.length
       ? `<div class="panel">${buildAccountTable(myRows, sum, { showHandle, label })}</div>`
-      : '<div class="panel"><div class="empty" style="height:16vh">还没有自有矩阵账号。</div></div>';
+      : '<div class="panel"><div class="empty" style="height:16vh">还没有观察账号。</div></div>';
 
+    // 发帖时段热力图周期独立于顶部大盘切换，矩阵主盘只看矩阵账号，对标热力图严格封在对标盒子内
+    const slotView = O.matrixViews?.[slotRange] || O.matrixViews?.['30d'] || view;
+    const slotLabel = slotRange === '7d' ? '近 7 天' : '近 30 天';
+    const slotRangeTabs = `<div class="ctabs">${[['30d', '近 30 天 (推荐)'], ['7d', '近 7 天']].map(([k, t]) => `<button class="ct ${slotRange === k ? 'on' : ''}" type="button" data-slot-range="${k}">${t}</button>`).join('')}</div>`;
+    const slotLangTabs = `<div class="ctabs">${[['all', '全语种'], ['zh', '中文'], ['en', '英文']].map(([k, t]) => `<button class="ct ${slotLang === k ? 'on' : ''}" type="button" data-slot-lang="${k}">${t}</button>`).join('')}</div>`;
+    const slotModeTabs = `<div class="ctabs">${[['24h', '24 小时红热力'], ['6s', '6 档时段']].map(([k, t]) => `<button class="ct ${slotMode === k ? 'on' : ''}" type="button" data-slot-mode="${k}">${t}</button>`).join('')}</div>`;
+    const matrixSlotNode = slotView.timeAnalysis?.matrix?.[slotLang] || null;
+    const slotBody = matrixSlotNode
+      ? (slotMode === '24h' ? renderHourlyHeatmap(matrixSlotNode.hours24) : renderTimeSlotMatrix(matrixSlotNode.slots6))
+      : renderTimeSlotMatrix(slotView.timeSlots?.matrix);
+    const slotPanel = (slotView.timeAnalysis || slotView.timeSlots) ? `${sec('发帖时段热力图', `独立周期 ${slotLabel} · 浏览中位数（越红越高）`)}<div class="panel"><div class="slot-bar">${slotRangeTabs}${slotLangTabs}${slotModeTabs}</div>${slotBody}</div>` : '';
+
+    const benchSlotNode = slotView.timeAnalysis?.benchmark?.[slotLang] || null;
+    const benchHeatHtml = benchSlotNode
+      ? `<div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--line)"><div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:10px"><b style="font-size:14px">参考对标发帖时段热力（${slotLabel}）</b><span class="fine" style="margin:0">仅统计对标号，独立于主盘</span></div>${slotMode === '24h' ? renderHourlyHeatmap(benchSlotNode.hours24) : renderTimeSlotMatrix(benchSlotNode.slots6)}</div>`
+      : '';
     const benchStats = [
       `浏览 ${benchSum.impressions == null ? '未获取' : Number(benchSum.impressions).toLocaleString('zh-CN')}`,
       `发帖 ${benchSum.posts == null ? '未获取' : benchSum.posts}`,
@@ -281,25 +317,15 @@
     const benchPanel = benchRows.length ? `<details class="panel bench-fold" id="bench-fold" ${benchOpen ? 'open' : ''}>
       <summary>
         <div class="bench-fold-head">
-          <h3>参考对标账号（${benchRows.length} 个）</h3>
+          <h3>参考对标（独立分析盒 · ${benchRows.length} 个号）</h3>
           <div class="bench-fold-stats">${benchStats}</div>
         </div>
       </summary>
-      <div class="bench-fold-body">${buildAccountTable(benchRows, benchSum, { showHandle, label })}</div>
+      <div class="bench-fold-body">
+        ${buildAccountTable(benchRows, benchSum, { showHandle, label })}
+        ${benchHeatHtml}
+      </div>
     </details>` : '';
-
-    // 发帖时段热力图周期独立于顶部大盘切换，默认固定近 30 天（样本稳健）
-    const slotView = O.matrixViews?.[slotRange] || O.matrixViews?.['30d'] || view;
-    const slotLabel = slotRange === '7d' ? '近 7 天' : '近 30 天';
-    const slotRangeTabs = `<div class="ctabs">${[['30d', '近 30 天 (推荐)'], ['7d', '近 7 天']].map(([k, t]) => `<button class="ct ${slotRange === k ? 'on' : ''}" type="button" data-slot-range="${k}">${t}</button>`).join('')}</div>`;
-    const slotScopeTabs = `<div class="ctabs">${[['all', '全部'], ['matrix', '自有矩阵'], ['benchmark', '参考对标']].map(([k, t]) => `<button class="ct ${slotScope === k ? 'on' : ''}" type="button" data-slot-scope="${k}">${t}</button>`).join('')}</div>`;
-    const slotLangTabs = `<div class="ctabs">${[['all', '全语种'], ['zh', '中文'], ['en', '英文']].map(([k, t]) => `<button class="ct ${slotLang === k ? 'on' : ''}" type="button" data-slot-lang="${k}">${t}</button>`).join('')}</div>`;
-    const slotModeTabs = `<div class="ctabs">${[['24h', '24 小时红热力'], ['6s', '6 档时段']].map(([k, t]) => `<button class="ct ${slotMode === k ? 'on' : ''}" type="button" data-slot-mode="${k}">${t}</button>`).join('')}</div>`;
-    const analysisNode = slotView.timeAnalysis?.[slotScope]?.[slotLang] || null;
-    const slotBody = analysisNode
-      ? (slotMode === '24h' ? renderHourlyHeatmap(analysisNode.hours24) : renderTimeSlotMatrix(analysisNode.slots6))
-      : renderTimeSlotMatrix(slotView.timeSlots?.[slotScope] || slotView.timeSlots?.all);
-    const slotPanel = (slotView.timeAnalysis || slotView.timeSlots) ? `${sec('发帖时段热力图', `独立周期 ${slotLabel} · 浏览中位数（越红越高）`)}<div class="panel"><div class="slot-bar">${slotRangeTabs}${slotScopeTabs}${slotLangTabs}${slotModeTabs}</div>${slotBody}</div>` : '';
 
     const pausedRows = O.pausedAccounts || [];
     const pausedPanel = pausedRows.length ? `<details class="panel bench-fold" id="paused-fold">
@@ -328,16 +354,16 @@
       ${renderKpiCard(O.kpi, { compact: true })}
       ${controls}
       ${cards}
-      ${sec('自有矩阵账号', `${myRows.length} 个号 · ${label}（不含参考对标）`)}
+      ${sec('矩阵账号', `${myRows.length} 个号 · ${label}（不含参考对标）`)}
       ${myTablePanel}
       ${benchPanel}
       ${pausedPanel}
       <div class="grid2" style="margin-top:16px">
-        <div>${sec(`自有${label}浏览趋势`, '悬停看各账号发帖与曝光')}<div class="panel"><div class="chartbox" id="c-trend"></div></div></div>
-        <div>${sec('自有账号与赛道对比', `${label} · 悬停看明细`)}<div class="panel"><div id="c-compare"></div></div></div>
+        <div>${sec(`${label}浏览趋势`, '悬停看各账号发帖与曝光')}<div class="panel"><div class="chartbox" id="c-trend"></div></div></div>
+        <div>${sec('账号与赛道对比', `${label} · 悬停看明细`)}<div class="panel"><div id="c-compare"></div></div></div>
       </div>
       ${slotPanel}
-      <div id="sec-followers">${sec('自有粉丝走势')}<div class="panel"><div class="chartbox" id="c-matrix"></div></div></div>`;
+      <div id="sec-followers">${sec('粉丝走势')}<div class="panel"><div class="chartbox" id="c-matrix"></div></div></div>`;
   }
   function niceScale(peak) {
     const safe = Math.max(peak, 1);
@@ -384,7 +410,7 @@
         }
         if (accs.length > 8) tipLines.push(`… 等其余 ${accs.length - 8} 个账号`);
       } else {
-        tipLines.push('该时段无自有矩阵发帖');
+        tipLines.push('该时段无矩阵发帖');
       }
       const tipAttr = esc(tipLines.join('\n'));
       svg += `<g class="trend-col">`;
@@ -405,7 +431,7 @@
     const el = document.querySelector('#c-compare');
     if (!el) return;
     const rows = [...(view.rows || [])].filter(r => r.list !== 'benchmark').sort((a, b) => (b.impressions || 0) - (a.impressions || 0));
-    if (!rows.length) { el.innerHTML = '<div class="empty" style="height:120px">暂无自有矩阵账号</div>'; return; }
+    if (!rows.length) { el.innerHTML = '<div class="empty" style="height:120px">暂无矩阵账号</div>'; return; }
     const maxVal = Math.max(...rows.map(r => r.impressions || 0), 1);
     const bars = rows.map(row => {
       const val = row.impressions || 0;
@@ -428,7 +454,7 @@
     const groups = (view.summary?.groups || []);
     const groupHtml = groups.length > 1 ? `<div style="border-top:1px solid rgba(0,0,0,.07);margin-top:10px;padding-top:10px;display:flex;flex-wrap:wrap;gap:8px;font-size:12px;color:var(--t2)">${groups.map(g => {
       const gTip = [
-        `${g.group} 赛道（${g.accounts} 个自有号）`,
+        `${g.group} 赛道（${g.accounts} 个号）`,
         `总曝光：${g.impressions == null ? '未获取' : Number(g.impressions).toLocaleString('zh-CN')} · 发帖：${g.posts ?? '未获取'}`,
         `总粉丝：${g.followers == null ? '未获取' : Number(g.followers).toLocaleString('zh-CN')}`,
         `互动率：${g.engagementRate == null ? '未获取' : `${g.engagementRate}%`} · 深互动：${g.deepShare == null ? '未获取' : `${g.deepShare}%`}`,
@@ -577,7 +603,7 @@
           <div class="kpi-meta"><span>${esc(period)}</span><span>${esc(dayMeta)}</span><a class="btn" href="#/system" style="padding:4px 12px;font-size:12px">设置月度目标</a></div>
         </div>
         <div class="kpi-nums" style="margin-bottom:0">
-          <div class="kpi-big">${esc(Number(kpi.actual || 0).toLocaleString('zh-CN'))}<small>本周期自有累计曝光（${kpi.postCount || 0} 帖）</small></div>
+          <div class="kpi-big">${esc(Number(kpi.actual || 0).toLocaleString('zh-CN'))}<small>本周期累计曝光（${kpi.postCount || 0} 帖）</small></div>
           <span style="font-size:12.5px;color:var(--t3)">尚未设置月度目标，去系统页填个数字即可追踪进度</span>
         </div>
       </div>`;
@@ -619,13 +645,16 @@
       sum7.bookmarkPermille == null ? '' : `藏 ${esc(Number(sum7.bookmarkPermille).toFixed(2))}‰`,
       sum7.deepShare == null ? '' : `深互 ${esc(sum7.deepShare)}%`,
     ].filter(Boolean).join(' · ');
-    const cards = `<div class="grid g4">${tile('自有总粉丝', num(sum7.followers), `自有 ${my7.length} 个号`, 'accent-blue')}${tile('近 7 天发帖', num(sum7.posts), `近 30 天 ${num(sum30.posts)} 帖`, 'accent-indigo')}${tile('近 7 天浏览', num(sum7.impressions), rateSub, 'accent-amber')}${tile('近 30 天浏览', num(sum30.impressions), sum7.anomalyCount ? `${sum7.anomalyCount} 个异常提醒` : '状态平稳', 'accent-green')}</div>`;
+    const post7Mom = sum7.mom ? momBadge(sum7.mom.postsPct, sum7.mom.prevLabel, sum7.mom.postsDelta, sum7.mom.prevPosts) : '';
+    const imp7Mom = sum7.mom ? momBadge(sum7.mom.impressionsPct, sum7.mom.prevLabel, sum7.mom.impressionsDelta, sum7.mom.prevImpressions) : '';
+    const imp30Mom = sum30.mom ? momBadge(sum30.mom.impressionsPct, sum30.mom.prevLabel, sum30.mom.impressionsDelta, sum30.mom.prevImpressions) : '';
+    const cards = `<div class="grid g4">${tile('总粉丝', num(sum7.followers), `${my7.length} 个号`, 'accent-blue')}${tile('近 7 天发帖', num(sum7.posts), [post7Mom, `近 30 天 ${num(sum30.posts)} 帖`].filter(Boolean).join(' · '), 'accent-indigo')}${tile('近 7 天浏览', num(sum7.impressions), [imp7Mom, rateSub].filter(Boolean).join(' · '), 'accent-amber')}${tile('近 30 天浏览', num(sum30.impressions), [imp30Mom, sum7.anomalyCount ? `${sum7.anomalyCount} 个异常提醒` : '状态平稳'].filter(Boolean).join(' · '), 'accent-green')}</div>`;
 
     // 异常雷达 + 近期高光帖
     const flagged = my7.filter(r => (r.anomalies || []).length || (r.gap && r.gap !== '养号中'));
     const radarHtml = flagged.length
       ? flagged.slice(0, 6).map(r => `<div class="radar-item"><a href="#/posts/${encodeURIComponent(r.identity)}"><b>${esc(accountTitle(r))}</b></a>${anomalyChips(r.anomalies, r.gap)}</div>`).join('')
-      : '<div class="empty" style="height:76px">自有账号目前无异常提醒</div>';
+      : '<div class="empty" style="height:76px">目前无异常提醒</div>';
     const topPosts = (O.posts || [])
       .filter(p => p.list !== 'benchmark' && p.impressions != null)
       .sort((a, b) => (b.impressions || 0) - (a.impressions || 0))
@@ -634,7 +663,7 @@
       ? topPosts.map(p => `<a class="radar-item" href="#/post/${encodeURIComponent(p.postId)}" style="text-decoration:none;color:inherit"><span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"><b>${esc(p.displayName || `@${p.handle}`)}</b> · ${esc((p.text || '').slice(0, 26) || '无正文')}</span><span style="flex:none;font-weight:600;color:var(--accent)">${esc(shortNum(p.impressions))}</span></a>`).join('')
       : '<div class="empty" style="height:76px">暂无近期推文</div>';
 
-    // 自有账号独立 30 天每日曝光走势卡（统一保底刻度，真实反映量级差距）
+    // 各账号独立 30 天每日曝光走势卡（统一保底刻度，真实反映量级差距）
     const ordered = [...my7].sort((a, b) => ((my30Map.get(b.identity)?.impressions || 0) - (my30Map.get(a.identity)?.impressions || 0)));
     const palette = ['#e11d48', '#d97706', '#4f46e5', '#0071e3', '#16a34a', '#0f766e', '#9333ea'];
     const accCards = ordered.map((row, idx) => {
@@ -643,6 +672,7 @@
       const badge = (row.anomalies || []).length
         ? anomalyChips(row.anomalies.slice(0, 1))
         : (row.gap === '养号中' ? anomalyChips([], '养号中') : '<span class="st-chip published"><i>✓</i>正常</span>');
+      const cardMom = row.mom ? momBadge(row.mom.impressionsPct, row.mom.prevLabel, row.mom.impressionsDelta, row.mom.prevImpressions, true) : '';
       return `<div class="panel sc-card" data-card-href="#/posts/${encodeURIComponent(row.identity)}">
         <div class="sc-card-hd">
           <div style="display:flex;align-items:center;gap:6px;min-width:0"><b>${esc(accountTitle(row))}</b>${groupPill(row.group, row.list)}</div>
@@ -656,8 +686,8 @@
         </div>
         <div class="sc-curve" data-curve-handle="${esc(row.identity)}" data-curve-color="${color}"></div>
         <div class="sc-card-ft">
-          <span>近 7 天：${row.impressions == null ? '未获取' : esc(shortNum(row.impressions))} · ${row.posts ?? 0}帖</span>
-          <span style="color:var(--accent)">查看单号 →</span>
+          <span style="display:inline-flex;align-items:center;gap:5px;min-width:0;white-space:nowrap;overflow:hidden">近7天 ${row.impressions == null ? '未获取' : esc(shortNum(row.impressions))}${cardMom ? ` ${cardMom}` : ` · ${row.posts ?? 0}帖`}</span>
+          <span style="color:var(--accent);flex:none">查看单号 →</span>
         </div>
       </div>`;
     }).join('');
@@ -666,19 +696,19 @@
       ${cards}
       <div class="sc-grid">
         <div>
-          ${sec('自有近 7 天浏览趋势', '悬停看各账号发帖与曝光 · <a href="#/matrix">看完整矩阵表 →</a>')}
+          ${sec('近 7 天浏览趋势', '悬停看各账号发帖与曝光 · <a href="#/matrix">看完整矩阵表 →</a>')}
           <div class="panel"><div class="chartbox" id="c-trend"></div></div>
-          ${sec('自有近 7 天曝光构成', '各账号曝光占比 · 悬停看明细')}
+          ${sec('近 7 天曝光构成', '各账号曝光占比 · 悬停看明细')}
           <div class="panel"><div id="c-donut"></div></div>
         </div>
         <div>
-          ${sec('异常雷达', flagged.length ? `${flagged.length} 个自有号需留意` : '全部正常')}
+          ${sec('异常雷达', flagged.length ? `${flagged.length} 个号需留意` : '全部正常')}
           <div class="panel" style="padding:14px 16px"><div class="radar-list">${radarHtml}</div></div>
           ${sec('近 30 天高光帖', '点击看单帖走势与完整文案')}
           <div class="panel" style="padding:14px 16px"><div class="radar-list">${topPostHtml}</div></div>
         </div>
       </div>
-      ${sec('自有账号 30 天每日曝光走势', '按真实曝光量级同尺缩放（保底刻度 2 万），高起量与低迷一目了然 · 点击进单号页')}
+      ${sec('账号 30 天每日曝光走势', '按真实曝光量级同尺缩放（保底刻度 2 万），高起量与低迷一目了然 · 点击进单号页')}
       <div class="sc-cards">${accCards}</div>`;
   }
   function drawDonut(view) {
@@ -687,7 +717,7 @@
     const rows = [...(view.rows || [])].filter(r => r.list !== 'benchmark' && (r.impressions || 0) > 0).sort((a, b) => (b.impressions || 0) - (a.impressions || 0));
     const total = rows.reduce((s, r) => s + (r.impressions || 0), 0);
     if (!rows.length || total <= 0) {
-      el.innerHTML = '<div class="empty" style="height:120px">近 7 天暂无自有曝光数据</div>';
+      el.innerHTML = '<div class="empty" style="height:120px">近 7 天暂无曝光数据</div>';
       return;
     }
     const palette = ['#4f46e5', '#0071e3', '#16a34a', '#d97706', '#e11d48', '#0f766e', '#9333ea'];

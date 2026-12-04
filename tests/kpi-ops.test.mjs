@@ -441,6 +441,19 @@ test('按月日历懒加载、备注编辑、流量报剔除对标、搜索时�
     );
     const hidden = tags.find(t => t.code === 'search_hidden');
     assert.equal(hidden.reasons.some(e => e.includes('2026-12-04 01:42')), true);
+
+    // 6. 环比分析维度（近 7 天对比前 8~14 天，上周期有数据时精准算涨幅）
+    db.prepare(`INSERT INTO account_snapshots (handle, run_id, source, fetched_at, followers, status) VALUES ('m1', 'r3', 'A', ?, 100, 'ok')`).run(now.toISOString());
+    addPost.run('p_prev7', 'm1', '2026-11-24T06:00:00Z', '上7天帖', 'https://x.com/m1/status/p_prev7', now.toISOString(), now.toISOString());
+    addSnap.run('p_prev7', 'r0', '2026-11-25T01:00:00Z', 3500, 20, 4);
+    const momBundle = loadMatrixBundle(db, now);
+    // 近 7 天（11/27 04:00Z ~ 12/04 04:00Z）有 p_nov(1200) + p_dec(5800) = 7000；上 7 天（11/20 ~ 11/27）有 p_prev7(3500) -> +100%
+    assert.equal(momBundle['7d'].summary.impressions, 7000);
+    assert.equal(momBundle['7d'].summary.mom.prevImpressions, 3500);
+    assert.equal(momBundle['7d'].summary.mom.impressionsPct, 100);
+    assert.equal(momBundle['7d'].summary.mom.postsPct, 100);
+    // 30 天上周期无数据时 pct 为 null，绝不返回 Infinity
+    assert.equal(momBundle['30d'].summary.mom.impressionsPct, null);
   } finally {
     db.close();
     fs.rmSync(dir, { recursive: true, force: true });

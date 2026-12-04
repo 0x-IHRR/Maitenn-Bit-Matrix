@@ -56,8 +56,8 @@ function statusLights(O) {
   const accCls = badCnt > 0 ? 'bad' : (warnCnt > 0 ? 'warn' : 'ok');
   const accText = total ? `账号健康 ${okCnt}/${total}` : '账号健康 –';
   const accTip = total
-    ? `自有矩阵共 ${total} 个号\n正常：${okCnt} 个${warnCnt ? `\n预警：${warnCnt} 个` : ''}${badCnt ? `\n异常/不可见：${badCnt} 个` : ''}`
-    : '还没有观察中的自有矩阵号';
+    ? `矩阵共 ${total} 个号\n正常：${okCnt} 个${warnCnt ? `\n预警：${warnCnt} 个` : ''}${badCnt ? `\n异常/不可见：${badCnt} 个` : ''}`
+    : '还没有观察中的矩阵号';
 
   return `<span class="light ok" data-tip="本机常驻监控服务在线">守护服务 运行中</span>`
     + `<a class="light ${runState[0]}" href="#/system" data-tip="${esc(runState[2])}">${esc(runState[1])}</a>`

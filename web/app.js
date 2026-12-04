@@ -3,7 +3,7 @@ let S = null;
 let after = () => {};
 let reportKind = 'day';
 let matrixRange = '7d';
-let slotScope = 'all';
+let slotScope = 'matrix';
 let slotLang = 'all';
 let slotMode = '24h';
 let slotRange = '30d';
@@ -132,15 +132,16 @@ function growthText(value) {
   return (value > 0 ? '+' : '') + Number(value).toLocaleString('zh-CN');
 }
 function compareText(report) {
-  const item = (label, value) => `${label} ${value == null ? '未获取' : (value > 0 ? '+' : '') + Number(value).toLocaleString('zh-CN')}`;
-  return `较上一${report.kind === 'month' ? '月' : report.kind === 'week' ? '周' : '日'} ${item('发帖', report.compare?.posts)} · ${item('浏览', report.compare?.impressions)} · ${item('涨粉', report.compare?.growth)}`;
+  const pctStr = (p) => (p == null ? '' : ` (${p > 0 ? '+' : ''}${p}%)`);
+  const item = (label, value, pct = null) => `${label} ${value == null ? '未获取' : (value > 0 ? '+' : '') + Number(value).toLocaleString('zh-CN') + pctStr(pct)}`;
+  return `较上一${report.kind === 'month' ? '月' : report.kind === 'week' ? '周' : '日'} ${item('发帖', report.compare?.posts, report.compare?.postsPct)} · ${item('浏览', report.compare?.impressions, report.compare?.impressionsPct)} · ${item('涨粉', report.compare?.growth)}`;
 }
 function vTraffic() {
   const report = S.reports?.[reportKind];
   const tabs = `<div class="ctabs" style="margin:0"><button class="ct ${reportKind === 'day' ? 'on' : ''}" type="button" data-report="day">日报</button><button class="ct ${reportKind === 'week' ? 'on' : ''}" type="button" data-report="week">周报</button><button class="ct ${reportKind === 'month' ? 'on' : ''}" type="button" data-report="month">月报</button></div>`;
   const button = `<button class="btn pri" id="report-build" type="button" title="按当前数据库最新采集快照立即重算日/周/月报">重新统计</button>`;
   if (!report) {
-    return `${sec('自有矩阵复盘', '日 / 周 / 月 · 仅统计自有矩阵号')}
+    return `${sec('流量复盘', '日 / 周 / 月 · 仅统计矩阵账号')}
       <div class="panel"><div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px">${tabs}${button}</div><div class="site-off empty" style="height:24vh">还没有复盘。</div></div>`;
   }
   const rows = report.rows || [];
@@ -163,7 +164,7 @@ function vTraffic() {
   const medianHead = report.kind === 'day' ? '' : '<th class="n">浏览中位数</th>';
   const medianNote = report.kind !== 'day' && report.median != null ? `<p class="fine">每帖浏览中位数 ${Number(report.median).toLocaleString('zh-CN')}。</p>` : '';
   return `<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin:4px 0 14px">
-      <div style="display:flex;align-items:center;flex-wrap:wrap;gap:12px">${tabs}<span class="fine" style="margin:0">${esc(report.label)} · 仅统计自有矩阵号</span></div>
+      <div style="display:flex;align-items:center;flex-wrap:wrap;gap:12px">${tabs}<span class="fine" style="margin:0">${esc(report.label)} · 仅统计矩阵账号</span></div>
       <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">${idToggle}${button}</div>
     </div>
     <div class="grid g4">${tile('在线 / 失效', `${fmt(report.accountsOnline)} / ${fmt(report.accountsDead)}`, '', 'accent-blue')}${tile('发帖', fmt(report.posts), `原创 ${fmt(report.kinds.original)} · 引用 ${fmt(report.kinds.quote)} · 串推 ${fmt(report.kinds.self_reply)}`, 'accent-indigo')}${tile('浏览', metricText(report.impressions), compareText(report), 'accent-amber')}${tile('涨粉', growthText(report.growth), `粉丝 ${metricText(report.followers)}`, 'accent-green')}</div>
@@ -234,13 +235,13 @@ function vWatchlist() {
       <td style="text-align:right">${actions}</td>
     </tr>`;
   }).join('') || '<tr><td colspan="9"><div class="site-off empty" style="height:24vh">还没有观察账号。</div></td></tr>';
-  return `${sec('观察名单', `${active} 个监控中${pausedCount ? ` · ${pausedCount} 个暂搁/归档` : ''} · 自有矩阵在上，点击备注可直接编辑`)}
+  return `${sec('观察名单', `${active} 个监控中${pausedCount ? ` · ${pausedCount} 个暂搁/归档` : ''} · 矩阵账号在上，点击备注可直接编辑`)}
     <div class="panel"><div class="tw"><table><thead><tr><th>账号</th><th>名单</th><th>分组</th><th>名称</th><th>启用</th><th>备注</th><th>状态</th><th>阶段</th><th style="text-align:right">操作</th></tr></thead><tbody>${body}</tbody></table></div></div>
     ${sec('添加账号', '添加后自动后台检测状态')}
     <div class="panel">
       <div class="grid2">
         <div><label class="lab" for="wl-handle">账号</label><input class="inp" id="wl-handle" placeholder="输入 X 用户名"></div>
-        <div><label class="lab" for="wl-list">名单</label><select class="inp" id="wl-list"><option value="matrix">自有矩阵</option><option value="benchmark">参考对标</option></select></div>
+        <div><label class="lab" for="wl-list">名单</label><select class="inp" id="wl-list"><option value="matrix">矩阵账号</option><option value="benchmark">参考对标</option></select></div>
         <div><label class="lab" for="wl-group">分组</label><input class="inp" id="wl-group" placeholder="如：短剧 / 真人 / 对标参考"></div>
         <div><label class="lab" for="wl-name">名称</label><input class="inp" id="wl-name" placeholder="中文备注名（留空将自动回填）"></div>
         <div><label class="lab" for="wl-note">备注</label><input class="inp" id="wl-note" placeholder="人设或用途说明"></div>
@@ -299,7 +300,7 @@ function vCalendar() {
       <button class="btn" type="button" id="cal-next">下月 ›</button>
       ${calMonth !== curMonth ? '<button class="btn" type="button" id="cal-today">回到本月</button>' : ''}
     </div>
-    <span class="fine" style="margin:0">仅统计自有矩阵号 · 红点代表爆款帖 · 点击日期看当天推文</span>
+    <span class="fine" style="margin:0">仅统计矩阵账号 · 红点代表爆款帖 · 点击日期看当天推文</span>
   </div>`;
 
   if (!cached) {
@@ -362,7 +363,7 @@ function vCalendar() {
     </tr>`;
   }).join('') || '<tr><td colspan="9"><div class="empty" style="height:12vh">这一天没有发帖记录</div></td></tr>';
   return `${navBar}
-    ${sec(`${year} 年 ${month} 月自有矩阵打卡`, `活跃 ${activeDays}/${daysInMonth} 天 · 累计 ${monthPosts} 帖 · 曝光 ${metricText(monthImp)}`)}
+    ${sec(`${year} 年 ${month} 月发帖打卡`, `活跃 ${activeDays}/${daysInMonth} 天 · 累计 ${monthPosts} 帖 · 曝光 ${metricText(monthImp)}`)}
     <div class="panel" style="padding:0;overflow:hidden">
       <div class="cal-x-hd">${['周一', '周二', '周三', '周四', '周五', '周六', '周日'].map(d => `<div>${d}</div>`).join('')}</div>
       <div class="cal-x-grid">${cells.join('')}</div>
@@ -467,7 +468,7 @@ function formatRunLists(raw) {
   } catch {
     arr = String(raw).split(',').map(s => s.trim()).filter(Boolean);
   }
-  const map = { matrix: '自有矩阵', benchmark: '参考对标' };
+  const map = { matrix: '矩阵账号', benchmark: '参考对标' };
   return arr.map(k => map[k] || k).join(' + ');
 }
 
@@ -595,6 +596,18 @@ function vSystem() {
   const kpiSummary = kpi.target > 0 ? `目标 ${fmt(kpi.target)}（每月 ${kpi.cycleStartDay || 1} 号起算 · 当前 ${fmt(kpi.actual || 0)}）` : '未设置目标（与大屏月度目标同步）';
   const tgSummary = tg.enabled ? `已启用${tg.chatId ? ` · Chat ${esc(tg.chatId)}` : ''}` : '未启用';
   const aiSummary = ai.enabled ? `已就绪（${esc(ai.model)}）` : '未配置（默认走外部 MCP 客户端）';
+  const mcpInfo = S.mcp || { serverName: 'x-matrix-monitor', command: 'node', entryPath: 'mcp.mjs', dataDir: '', tools: [] };
+  const mcpJson = JSON.stringify({
+    mcpServers: {
+      [mcpInfo.serverName || 'x-matrix-monitor']: {
+        command: mcpInfo.command || 'node',
+        args: [mcpInfo.entryPath || 'mcp.mjs'],
+        ...(mcpInfo.dataDir ? { env: { XM_DATA_DIR: mcpInfo.dataDir } } : {}),
+      },
+    },
+  }, null, 2);
+  const mcpAgentPrompt = `请帮我把本地的「X 矩阵数据监控」MCP 服务接入到当前 AI 客户端（如 Claude Desktop / Cursor / Codex / T3 Code）：\n1. 在 MCP 配置中加入以下 stdio 服务（仅读取本机数据库与生成运营建议，不执行任何 X 平台写操作）：\n${mcpJson}\n2. 接入后调用一次 get_matrix_overview 校验连通性，并说明当前矩阵账号近 7 天曝光与环比变化。\n注意：主盘工具默认只返回矩阵账号，如需对照参考对标，请使用 compare_benchmarks 工具独立分析，不要将对标账号混入主盘汇总。`;
+  const mcpToolsHtml = (mcpInfo.tools || []).map(t => `<div class="mcp-tool"><code>${esc(t.name)}</code><span>${esc(t.description)}</span></div>`).join('');
 
   return `${healthNotices(S.health || {})}
     <div class="grid g4" style="margin-top:4px">${tile('守护服务', '运行中', '本机常驻监控', 'accent-green')}${tile('Twitter CLI', esc(cliTileVal), esc(cliTileSub), 'accent-blue')}${tile('今日采集调用', quotaVal, quotaSub, 'accent-indigo')}${tile('Telegram 通知', tg.enabled ? '已启用' : '未启用', tg.hasToken ? '已保存 Token' : '尚未配置', 'accent-amber')}</div>
@@ -602,7 +615,7 @@ function vSystem() {
     ${sec('主动采集与开机后台运行', '支持立即触发只读采集，并可开关 macOS 无终端开机自启')}
     <div class="panel">
       <div class="ops-bar">
-        <button class="btn pri" type="button" data-ops-sync="matrix" ${ops.running ? 'disabled' : ''}>立即采集自有矩阵</button>
+        <button class="btn pri" type="button" data-ops-sync="matrix" ${ops.running ? 'disabled' : ''}>立即采集矩阵账号</button>
         <button class="btn" type="button" data-ops-sync="benchmark" ${ops.running ? 'disabled' : ''}>立即采集参考对标</button>
         <button class="btn" type="button" data-ops-sync="search" ${ops.running ? 'disabled' : ''}>立即做搜索体检</button>
         <button class="btn" type="button" id="ops-env-check">试运行 / 重新体检环境</button>
@@ -652,10 +665,28 @@ function vSystem() {
     </div>
 
     ${sec('高级配置', '低频配置默认折叠收起，点击按需展开修改')}
+    <details class="panel cfg-fold" ${foldAttr('mcp')}>
+      <summary><div class="cfg-fold-hd"><h3>MCP 外部 AI 接入（Claude / Cursor / Codex / T3）</h3><span class="st-chip published"><i>✓</i>${(mcpInfo.tools || []).length || 6} 个工具就绪 · 对标隔离</span></div></summary>
+      <div class="cfg-fold-body">
+        <div class="fine" style="margin:0 0 8px">将下方本地 stdio MCP 配置粘贴到 Claude Desktop、Cursor、Codex 或 T3 Code 后，你的外部 AI 即可直接读取全量矩阵数据、环比走势、发帖热力图、异常诊断与独立对标参考，并写回「明日运营建议」。默认工具仅读取矩阵账号，对标账号仅在专用对比工具中独立提供。</div>
+        ${mcpToolsHtml ? `<div class="mcp-tools">${mcpToolsHtml}</div>` : ''}
+        <div class="agent-prompt" style="border-top:0;margin-top:4px;padding-top:0">
+          <div class="agent-prompt-bar">
+            <span style="font-size:13px;color:var(--t2)"><b>一键接入配置</b>（已自动填入本机绝对路径）</span>
+            <div class="btns" style="margin:0">
+              <button class="btn pri" type="button" data-copy="${esc(mcpJson)}">复制 MCP JSON 配置</button>
+              <button class="btn" type="button" data-copy="${esc(mcpAgentPrompt)}">复制「让 AI 自动接好 MCP」提示词</button>
+            </div>
+          </div>
+          <pre>${esc(mcpJson)}</pre>
+        </div>
+      </div>
+    </details>
+
     <details class="panel cfg-fold" ${foldAttr('kpi')}>
       <summary><div class="cfg-fold-hd"><h3>月度曝光 KPI 目标</h3><span class="fine" style="margin:0">${esc(kpiSummary)}</span></div></summary>
       <div class="cfg-fold-body">
-        <div class="fine" style="margin:0 0 8px">与大屏顶部的月度目标进度条共用同一份配置，仅统计自有矩阵号。</div>
+        <div class="fine" style="margin:0 0 8px">与大屏顶部的月度目标进度条共用同一份配置，仅统计矩阵账号。</div>
         <label class="lab" for="kpi-target">月度曝光目标（例如 3000000 表示 300 万）</label>
         <input class="inp" id="kpi-target" type="number" min="0" step="10000" value="${kpi.target || ''}" placeholder="输入目标曝光量，填 0 为关闭">
         <div class="btns" style="margin-top:8px">
@@ -666,7 +697,7 @@ function vSystem() {
         <label class="lab" for="kpi-start-day">每月起算日</label>
         <select class="inp" id="kpi-start-day">${dayOptions}</select>
         <div class="btns"><button class="btn pri" type="button" id="kpi-save">保存 KPI 目标</button></div>
-        <div class="fine">本周期（${esc(kpi.periodStart || '')} ~ ${esc(kpi.periodEnd || '')}）当前自有累计：<b>${fmt(kpi.actual || 0)}</b></div>
+        <div class="fine">本周期（${esc(kpi.periodStart || '')} ~ ${esc(kpi.periodEnd || '')}）当前累计：<b>${fmt(kpi.actual || 0)}</b></div>
       </div>
     </details>
 
@@ -735,9 +766,9 @@ function vSystem() {
       <div class="panel sys-tasks">
         <div class="ph"><h3>自动定时任务</h3><span class="note">macOS launchd</span></div>
         <div class="sys-scroll">
-          <div class="prow"><b>每天 09:35</b><span>自动采集自有矩阵早间档，刷新粉丝与帖子数据</span></div>
+          <div class="prow"><b>每天 09:35</b><span>自动采集矩阵早间档，刷新粉丝与帖子数据</span></div>
           <div class="prow"><b>每天 10:05</b><span>自动采集参考对标号日档</span></div>
-          <div class="prow"><b>每天 21:35</b><span>自动采集自有矩阵晚间档，并在 21:00 后自动附发每日 Telegram 简报</span></div>
+          <div class="prow"><b>每天 21:35</b><span>自动采集矩阵晚间档，并在 21:00 后自动附发每日 Telegram 简报</span></div>
           <div class="prow"><b>每 1 分钟</b><span>服务端自动核对名单变更与每日数据库增量备份</span></div>
         </div>
       </div>

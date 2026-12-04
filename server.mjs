@@ -12,7 +12,8 @@ import { readTunnel } from './lib/tunnel.mjs';
 import { readBriefing } from './lib/insights.mjs';
 import { generateAiBriefing, readAiConfig, writeAiConfig } from './lib/ai-briefing.mjs';
 import { computeKpiProgress, writeKpiConfig } from './lib/kpi.mjs';
-import { loadAccountAnalytics, loadAccountCurves, loadMatrixBundle, loadPausedAccounts, loadPosts } from './lib/matrix-query.mjs';
+import { loadAccountAnalytics, loadAccountCurves, loadMatrixBundle, loadPausedAccounts, loadPosts, rangeSinceIso } from './lib/matrix-query.mjs';
+import { TOOL_DEFS } from './lib/mcp-tools.mjs';
 import { readTelegramConfig, sendTelegramText, writeTelegramConfig } from './lib/notify.mjs';
 import { createOpsController, getAutostartStatus, loadCalendarMonth, loadPostDetail, setAutostart } from './lib/ops.mjs';
 import { applyReminderAction, dispatchDueRemindersToTelegram, evaluateReminders } from './lib/reminders.mjs';
@@ -114,8 +115,10 @@ function aiPublicStatus(dataDir) {
 function statusBody(dataDir, db, opsState = null) {
   const tunnel = readTunnel(dataDir);
   const now = new Date();
-  const posts = loadPosts(db, now);
-  const matrixViews = loadMatrixBundle(db, now, posts);
+  const posts60 = loadPosts(db, now, { days: 60 });
+  const since30 = rangeSinceIso('30d', now);
+  const posts = posts60.filter(p => p.createdAt && p.createdAt >= since30);
+  const matrixViews = loadMatrixBundle(db, now, posts60);
   const matrix = matrixViews['7d'].rows;
   const listed = db.prepare(`SELECT handle, list, "group" AS group_name, display_name, enabled, note, status, status_detail, last_ok_at FROM watchlist ORDER BY CASE WHEN list='matrix' THEN 0 ELSE 1 END, handle`).all();
   const issues = [
@@ -166,6 +169,13 @@ function statusBody(dataDir, db, opsState = null) {
     kpi: computeKpiProgress(db, dataDir, now),
     telegram: telegramPublicStatus(dataDir),
     ai: aiPublicStatus(dataDir),
+    mcp: {
+      serverName: 'x-matrix-monitor',
+      command: process.execPath,
+      entryPath: path.resolve(import.meta.dirname, 'mcp.mjs'),
+      dataDir,
+      tools: TOOL_DEFS.map(t => ({ name: t.name, description: t.description })),
+    },
     reminders: evaluateReminders(dataDir, now),
     autostart: getAutostartStatus(),
     ops: opsState || { running: false, task: '', startedAt: '', finishedAt: '', lastResult: null, lastError: '', env: null },
