@@ -760,6 +760,16 @@
 
     // 有观察号会话过期时自动展开折叠卡片，确保显性告警不漏看
     const openAttr = expiredCount > 0 ? `${foldAttr('team-cfg')} open` : foldAttr('team-cfg');
+    const teamMcp = S.teamMcp || { serverName: 'x-team-monitor', command: 'node', entryPath: 'mcp-team.mjs', dataDir: '', tools: [] };
+    const teamMcpEntry = {
+      command: teamMcp.command,
+      args: [teamMcp.entryPath],
+    };
+    if (teamMcp.dataDir) teamMcpEntry.env = { XM_DATA_DIR: teamMcp.dataDir };
+    const teamMcpJson = JSON.stringify({ mcpServers: { [teamMcp.serverName]: teamMcpEntry } }, null, 2);
+    const teamMcpToolsHtml = (teamMcp.tools || []).map(t => `<div class="mcp-tool"><b>${esc(t.name)}</b><span>${esc(t.description)}</span></div>`).join('');
+    const teamMcpPrompt = `请帮我把本地「X 团队数据监控」独立只读 MCP Server（与个人版完全隔离）配置到当前 AI 客户端：\n1. 服务名：${teamMcp.serverName}\n2. 启动命令：${teamMcp.command} ${teamMcp.entryPath}\n3. 环境变量：XM_DATA_DIR=${teamMcp.dataDir}\n配置完成后请调用 get_team_overview 核验连通。`;
+
     return `<details class="panel cfg-fold" ${openAttr}>
       <summary><div class="cfg-fold-hd"><h3>团队配置与观察号轮询池</h3>${expiredCount > 0 ? `<span class="st-chip failed"><i>!</i>${expiredCount} 个观察号过期</span>` : `<span class="fine" style="margin:0">我的名字：${esc(cfg.selfOwnerName)} · 日限额 ${fmt(cfg.teamDayCap)} · ${pool.mode === 'pool' ? `观察号池 ${pool.readyCount}/${pool.total} 可用` : '本机 Chrome'}</span>`}</div></summary>
       <div class="cfg-fold-body">
@@ -788,6 +798,23 @@
             <label>独立代理（选填）<input class="tm-inp" id="obs-proxy" placeholder="http://127.0.0.1:7890" style="min-width:0"></label>
             <div><button type="button" class="btn pri" id="obs-add" style="width:100%">+ 添加观察号</button></div>
           </div>
+        </div>
+      </div>
+    </details>
+    <details class="panel cfg-fold" ${foldAttr('team-mcp')}>
+      <summary><div class="cfg-fold-hd"><h3>团队独立 MCP 外部 AI 接入（x-team-monitor）</h3><span class="st-chip published"><i>✓</i>${(teamMcp.tools || []).length || 5} 个团队只读工具 · 与个人 MCP 物理隔离</span></div></summary>
+      <div class="cfg-fold-body">
+        <div class="fine" style="margin:0 0 8px">专用于全组宏观复盘、周六→周五周报、人员/单号排名与冻结异常归因；与下方个人版 <code>x-matrix-monitor</code> 物理拆分为两个独立 MCP Server，杜绝 AI 混淆队友账号与你的个人矩阵。</div>
+        ${teamMcpToolsHtml ? `<div class="mcp-tools">${teamMcpToolsHtml}</div>` : ''}
+        <div class="agent-prompt" style="border-top:0;margin-top:4px;padding-top:0">
+          <div class="agent-prompt-bar">
+            <span style="font-size:13px;color:var(--t2)"><b>团队 MCP 一键配置</b>（已自动填入本机绝对路径）</span>
+            <div class="btns" style="margin:0">
+              <button type="button" class="btn pri" data-copy="${esc(teamMcpJson)}">复制团队 MCP JSON</button>
+              <button type="button" class="btn" data-copy="${esc(teamMcpPrompt)}">复制「让 AI 接好团队 MCP」提示词</button>
+            </div>
+          </div>
+          <pre>${esc(teamMcpJson)}</pre>
         </div>
       </div>
     </details>`;

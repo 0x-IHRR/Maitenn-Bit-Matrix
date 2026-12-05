@@ -14,6 +14,7 @@ import { generateAiBriefing, readAiConfig, writeAiConfig } from './lib/ai-briefi
 import { computeKpiProgress, writeKpiConfig } from './lib/kpi.mjs';
 import { loadAccountAnalytics, loadAccountCurves, loadMatrixBundle, loadPausedAccounts, loadPosts, rangeSinceIso } from './lib/matrix-query.mjs';
 import { TOOL_DEFS } from './lib/mcp-tools.mjs';
+import { TEAM_TOOL_DEFS } from './lib/mcp-team-tools.mjs';
 import { readTelegramConfig, sendTelegramText, writeTelegramConfig } from './lib/notify.mjs';
 import { listObserversPublic, removeObserver, resetObserverCooldown, testObserver, upsertObserver } from './lib/observer-pool.mjs';
 import { buildDiagnosticsReport, createOpsController, defaultEnvRunner, getAutostartStatus, loadCalendarMonth, loadPostDetail, saveSyncSchedule, setAutostart } from './lib/ops.mjs';
@@ -189,6 +190,13 @@ function statusBody(dataDir, db, opsState = null) {
       entryPath: path.resolve(import.meta.dirname, 'mcp.mjs'),
       dataDir,
       tools: TOOL_DEFS.map(t => ({ name: t.name, description: t.description })),
+    },
+    teamMcp: {
+      serverName: 'x-team-monitor',
+      command: process.execPath,
+      entryPath: path.resolve(import.meta.dirname, 'mcp-team.mjs'),
+      dataDir,
+      tools: TEAM_TOOL_DEFS.map(t => ({ name: t.name, description: t.description })),
     },
     reminders: evaluateReminders(dataDir, now),
     autostart: getAutostartStatus(),
@@ -651,10 +659,12 @@ export function createHandler({ appRoot, dataDir, key, db, twitterBin = 'twitter
     if (url.pathname === '/api/team/health') {
       const cfg = readTeamConfig(dataDir);
       const viewerOwner = viewerOwnerOf(req);
+      const owner = url.searchParams.get('owner') || '';
+      const accountType = url.searchParams.get('accountType') || '';
       return send(res, 200, {
         config: cfg,
         viewerOwner,
-        ...loadTeamHealthDetail(db, { selfOwnerName: viewerOwner }),
+        ...loadTeamHealthDetail(db, { selfOwnerName: viewerOwner, owner, accountType }),
       }, 'application/json; charset=utf-8', {}, req);
     }
     if (url.pathname === '/api/team/accounts') {
