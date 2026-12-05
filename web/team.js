@@ -14,6 +14,7 @@
 
     overviewRange: 'this_week',
     overviewTab: 'owner',
+    overviewChartMetric: 'impressions',
     overviewFilterOwner: 'all',
     overviewFilterType: 'all',
     overviewFilterHealth: 'all',
@@ -95,7 +96,7 @@
   }
 
   function numText(v, empty = '–') {
-    if (v == null || !Number.isFinite(Number(v))) return `<span style="color:var(--t3)">${empty}</span>`;
+    if (v == null || !Number.isFinite(Number(v))) return `<span style="color:var(--t3)">${esc(empty)}</span>`;
     return Number(v).toLocaleString('zh-CN');
   }
 
@@ -185,6 +186,424 @@
       ? `href="${href}" title="查看单号详情"`
       : `href="${href}" target="_blank" rel="noopener noreferrer" title="打开 X 主页"`;
     return `<a ${linkAttrs}><b>${title}</b></a><div class="fine">@${esc(a.handle)}${a.isPersonal ? ' · <span class="tm-tag self">个人矩阵</span>' : ''}${extraBadge}</div>`;
+  }
+
+  const CHART_PALETTE = ['#4f46e5', '#0071e3', '#10b981', '#f59e0b', '#ec4899', '#06b6d4', '#8b5cf6', '#f97316'];
+  let svgUid = 0;
+
+  function compactNum(v) {
+    if (v == null || !Number.isFinite(Number(v))) return '–';
+    const n = Number(v);
+    const abs = Math.abs(n);
+    const sign = n < 0 ? '-' : '';
+    if (abs >= 100000000) return `${sign}${(abs / 100000000).toFixed(1)}亿`;
+    if (abs >= 10000) return `${sign}${(abs / 10000).toFixed(abs >= 100000 ? 0 : 1)}万`;
+    if (abs >= 1000) return `${sign}${(abs / 1000).toFixed(1)}k`;
+    return String(Math.round(n));
+  }
+
+  function niceMax(raw) {
+    const v = Number(raw);
+    if (!Number.isFinite(v) || v <= 0) return 4;
+    const exp = Math.floor(Math.log10(v));
+    const base = 10 ** exp;
+    const norm = v / base;
+    const step = norm <= 1 ? 1 : (norm <= 2 ? 2 : (norm <= 5 ? 5 : 10));
+    return step * base;
+  }
+
+  // 最大余数法分配四舍五入百分比，确保各分桶之和严格等于 100% 且永不超 100%
+  function allocateRoundedPcts(counts, total, decimals = 1) {
+    const scale = 10 ** decimals;
+    const targetUnits = 100 * scale;
+    if (!total || total <= 0) return counts.map(() => 0);
+    const exact = counts.map(c => (Math.max(0, Number(c) || 0) / total) * targetUnits);
+    const floors = exact.map(v => Math.floor(v));
+    let rem = targetUnits - floors.reduce((a, b) => a + b, 0);
+    const order = exact
+      .map((v, idx) => ({ idx, frac: v - floors[idx], raw: counts[idx] || 0 }))
+      .filter(x => x.raw > 0)
+      .sort((a, b) => b.frac - a.frac || b.raw - a.raw);
+    for (let i = 0; i < order.length && rem > 0; i += 1) {
+      floors[order[i].idx] += 1;
+      rem -= 1;
+    }
+    return floors.map(u => u / scale);
+  }
+
+  // 生成独立几何弧段 <path>，避免叠加 <circle stroke-dasharray> 的全圆命中遮挡问题
+  function donutArcPath(cx, cy, r, startDeg, endDeg) {
+    const span = endDeg - startDeg;
+    const toPt = (deg) => {
+      const rad = ((deg - 90) * Math.PI) / 180;
+      return [cx + r * Math.cos(rad), cy + r * Math.sin(rad)];
+    };
+    if (span >= 359.9) {
+      const [x1, y1] = toPt(startDeg);
+      const [x2, y2] = toPt(startDeg + 180);
+      return `M ${x1.toFixed(2)} ${y1.toFixed(2)} A ${r} ${r} 0 1 1 ${x2.toFixed(2)} ${y2.toFixed(2)} A ${r} ${r} 0 1 1 ${x1.toFixed(2)} ${y1.toFixed(2)}`;
+    }
+    const [x1, y1] = toPt(startDeg);
+    const [x2, y2] = toPt(endDeg);
+    const largeArc = span > 180 ? 1 : 0;
+    return `M ${x1.toFixed(2)} ${y1.toFixed(2)} A ${r} ${r} 0 ${largeArc} 1 ${x2.toFixed(2)} ${y2.toFixed(2)}`;
+  }
+
+  function renderTrendChart(trend) {
+    const list = Array.isArray(trend) ? trend : [];
+    const hasAnyPosts = list.some(d => (d.postsCount || 0) > 0);
+    const hasAnyImp = list.some(d => d.impressions != null && d.impressions > 0);
+    const missingImpOnly = hasAnyPosts && !hasAnyImp && list.some(d => (d.postsCount || 0) > 0 && d.impressions == null);
+
+    if (!list.length || (!hasAnyPosts && !hasAnyImp)) {
+      return `<div class="panel tm-chart-card"><div class="ph"><h3>组内日曝光与发帖走势</h3></div><div class="empty" style="height:210px">当前窗口暂无发帖与曝光记录</div></div>`;
+    }
+
+    const rawMaxImp = Math.max(...list.map(d => (d.impressions != null && d.impressions > 0 ? d.impressions : 0)), 0);
+    const maxImp = hasAnyImp ? niceMax(rawMaxImp) : 4;
+    const rawMaxPosts = Math.max(...list.map(d => d.postsCount || 0), 0);
+    const maxPosts = Math.max(2, Math.ceil(rawMaxPosts / 2) * 2);
+    const peak = hasAnyImp
+      ? list.reduce((best, cur) => ((cur.impressions ?? -1) > (best?.impressions ?? -1) ? cur : best), null)
+      : null;
+    const totalDays = list.length;
+    const gradId = `tmBarGrad_${++svgUid}`;
+
+    const W = 620;
+    const H = 212;
+    const padL = hasAnyImp ? 46 : 20;
+    const padR = 40;
+    const padT = 18;
+    const padB = 30;
+    const plotW = W - padL - padR;
+    const plotH = H - padT - padB;
+    const step = plotW / Math.max(totalDays, 1);
+    const barW = Math.max(4, Math.min(28, step * 0.56));
+    const labelEvery = totalDays <= 8 ? 1 : Math.ceil(totalDays / 7);
+    const minEndGap = Math.max(2, Math.floor(labelEvery * 0.6));
+
+    const gridLines = [0, 0.25, 0.5, 0.75, 1].map(r => {
+      const y = (padT + plotH * (1 - r)).toFixed(1);
+      const val = r === 0 ? '0' : compactNum(maxImp * r);
+      return `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="rgba(15,23,42,.06)" stroke-dasharray="${r === 0 ? '' : '3 3'}"/>
+        ${hasAnyImp ? `<text x="${padL - 6}" y="${Number(y) + 3.5}" text-anchor="end" style="font-size:10.5px;fill:var(--t3)">${esc(val)}</text>` : ''}`;
+    }).join('');
+
+    const rightRatios = maxPosts <= 2 ? [0, 1] : [0, 0.5, 1];
+    const rightTicks = rightRatios.map(r => {
+      const y = (padT + plotH * (1 - r)).toFixed(1);
+      const val = Math.round(maxPosts * r);
+      return `<text x="${W - padR + 6}" y="${Number(y) + 3.5}" text-anchor="start" style="font-size:10px;fill:#d97706">${val}帖</text>`;
+    }).join('');
+
+    const linePts = [];
+    const cols = list.map((d, idx) => {
+      const cx = padL + step * idx + step / 2;
+      const impVal = d.impressions != null && d.impressions > 0 ? d.impressions : 0;
+      const barH = hasAnyImp && impVal > 0 ? Math.max(3, (impVal / maxImp) * plotH) : 0;
+      const barY = padT + plotH - barH;
+      const postY = padT + plotH - ((d.postsCount || 0) / maxPosts) * plotH;
+      linePts.push([cx, postY, d]);
+
+      const isEnd = idx === totalDays - 1;
+      const nearEnd = !isEnd && (totalDays - 1 - idx) < minEndGap && labelEvery > 1;
+      const showX = idx === 0 || isEnd || (!nearEnd && idx % labelEvery === 0);
+      const avgPerPost = d.postsCount > 0 && d.impressions != null ? Math.round(d.impressions / d.postsCount) : null;
+      const tip = [
+        `${d.date}（${d.label}）`,
+        `当日总曝光：${d.impressions == null ? '未获取' : Number(d.impressions).toLocaleString('zh-CN')}`,
+        `当日发帖：${d.postsCount} 帖 · 活跃账号 ${d.activeAccounts || 0} 个`,
+        avgPerPost != null ? `单帖均播：${avgPerPost.toLocaleString('zh-CN')}` : '',
+      ].filter(Boolean).join('\n');
+
+      const colX = (padL + step * idx).toFixed(1);
+      return `<g class="trend-col" data-tip="${esc(tip)}">
+        <rect class="trend-bg" x="${colX}" y="${padT}" width="${step.toFixed(1)}" height="${plotH}" fill="transparent" rx="4"/>
+        ${barH > 0 ? `<rect class="trend-bar" x="${(cx - barW / 2).toFixed(1)}" y="${barY.toFixed(1)}" width="${barW.toFixed(1)}" height="${barH.toFixed(1)}" rx="${Math.min(6, barW / 2).toFixed(1)}" fill="url(#${gradId})" opacity="0.88"/>` : ''}
+        ${showX ? `<text x="${cx.toFixed(1)}" y="${H - 9}" text-anchor="middle" style="font-size:10.5px;fill:var(--t3)">${esc(d.label)}</text>` : ''}
+      </g>`;
+    }).join('');
+
+    const pathD = linePts.map(([x, y], i) => `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
+    const dots = linePts.map(([x, y]) => {
+      const r = totalDays > 16 ? 2.6 : 3.6;
+      return `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r}" fill="#fff" stroke="#f59e0b" stroke-width="2" pointer-events="none"/>`;
+    }).join('');
+
+    const statusBadge = peak && (peak.impressions || 0) > 0
+      ? `<span class="mpill ok">峰值 ${esc(peak.label)} · ${esc(compactNum(peak.impressions))}</span>`
+      : (missingImpOnly ? `<span class="mpill warn">曝光未获取 · 仅展示发帖曲线</span>` : '');
+
+    return `<div class="panel tm-chart-card">
+      <div class="ph">
+        <h3>组内日曝光与发帖走势</h3>
+        <span class="note tm-chart-leg">
+          ${statusBadge}
+          ${hasAnyImp ? '<span><i style="background:#4f46e5"></i>总曝光</span>' : ''}
+          <span><i style="background:#f59e0b"></i>发帖数</span>
+        </span>
+      </div>
+      <div class="pb tm-svg-wrap">
+        <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="组内日曝光与发帖走势图">
+          <defs>
+            <linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="#4f46e5"/>
+              <stop offset="100%" stop-color="#38bdf8" stop-opacity="0.72"/>
+            </linearGradient>
+          </defs>
+          ${gridLines}
+          ${rightTicks}
+          ${cols}
+          ${linePts.length > 1 ? `<path d="${pathD}" fill="none" stroke="#f59e0b" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>` : ''}
+          ${dots}
+        </svg>
+      </div>
+    </div>`;
+  }
+
+  function renderTypeDonut(byType, totalImpressions) {
+    const list = Array.isArray(byType) ? byType : [];
+    const totalImp = list.reduce((sum, item) => sum + (item.impressions != null && item.impressions > 0 ? item.impressions : 0), 0);
+    if (!list.length || totalImp <= 0) {
+      const emptyMsg = !list.length
+        ? '暂无账号类型数据'
+        : (totalImpressions == null ? '当前窗口曝光尚未获取，暂不绘制占比圆环' : '当前窗口各赛道曝光为 0，暂无占比分布');
+      return `<div class="panel tm-chart-card"><div class="ph"><h3>账号类型曝光占比</h3><span class="note">共 ${list.length} 类赛道</span></div><div class="empty" style="height:210px">${esc(emptyMsg)}</div></div>`;
+    }
+
+    const r = 56;
+    const cx = 74;
+    const cy = 74;
+    const rawImps = list.map(item => (item.impressions != null && item.impressions > 0 ? item.impressions : 0));
+    const pcts = allocateRoundedPcts(rawImps, totalImp, 1);
+    const nonZeroCount = rawImps.filter(v => v > 0).length;
+    const gapDeg = nonZeroCount > 1 ? 1.8 : 0;
+
+    let accDeg = 0;
+    const slices = list.map((item, idx) => {
+      const color = CHART_PALETTE[idx % CHART_PALETTE.length];
+      const imp = rawImps[idx];
+      const pct = pcts[idx];
+      const sweep = (imp / totalImp) * 360;
+      const startDeg = accDeg + (sweep > gapDeg ? gapDeg / 2 : 0);
+      const endDeg = accDeg + sweep - (sweep > gapDeg ? gapDeg / 2 : 0);
+      accDeg += sweep;
+      const pathD = imp > 0 && endDeg > startDeg ? donutArcPath(cx, cy, r, startDeg, endDeg) : '';
+      const tip = [
+        `${item.accountType}（占比 ${pct.toFixed(1)}%）`,
+        `总曝光：${item.impressions == null ? '未获取' : Number(item.impressions).toLocaleString('zh-CN')} · 单号均播：${item.avgImpressions == null ? '–' : Number(item.avgImpressions).toLocaleString('zh-CN')}`,
+        `账号 ${item.totalAccounts} 个（正常 ${item.activeCount} / 冻结 ${item.frozenCount}）· 发帖 ${item.postsCount} 帖`,
+        `净涨粉：${item.followerGrowth == null ? '未获取' : (item.followerGrowth > 0 ? '+' : '') + Number(item.followerGrowth).toLocaleString('zh-CN')}`,
+      ].join('\n');
+      return { item, color, pct, pathD, tip };
+    });
+
+    const arcs = slices
+      .filter(s => s.pathD)
+      .map(s => `<path d="${s.pathD}" fill="none" stroke="${s.color}" stroke-width="20" stroke-linecap="butt" class="tm-donut-arc" data-tip="${esc(s.tip)}"/>`)
+      .join('');
+
+    const legend = slices.map(s => `<div class="donut-item" data-tip="${esc(s.tip)}">
+      <div class="d-l">
+        <i style="background:${s.color}"></i>
+        <b>${esc(s.item.accountType)}</b>
+        <span class="fine" style="margin:0">${s.item.totalAccounts}号${s.item.frozenCount ? ` · <span style="color:var(--crit)">冻${s.item.frozenCount}</span>` : ''}</span>
+      </div>
+      <div class="d-r"><b>${s.pct.toFixed(1)}%</b> · ${esc(compactNum(s.item.impressions))}</div>
+    </div>`).join('');
+
+    const centerVal = totalImpressions == null ? compactNum(totalImp) : compactNum(totalImpressions);
+    return `<div class="panel tm-chart-card">
+      <div class="ph">
+        <h3>账号类型曝光占比</h3>
+        <span class="note">共 ${list.length} 类赛道</span>
+      </div>
+      <div class="pb" style="display:flex;align-items:center">
+        <div class="donut-wrap" style="width:100%">
+          <svg viewBox="0 0 148 148" width="148" height="148" style="flex:none" role="img" aria-label="账号类型曝光占比环形图">
+            <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="rgba(15,23,42,.06)" stroke-width="20"/>
+            ${arcs}
+            <text x="${cx}" y="${cy - 4}" text-anchor="middle" style="font-size:18px;font-weight:700;fill:var(--t1)">${esc(centerVal)}</text>
+            <text x="${cx}" y="${cy + 14}" text-anchor="middle" style="font-size:11px;fill:var(--t3)">总曝光</text>
+          </svg>
+          <div class="donut-leg">${legend}</div>
+        </div>
+      </div>
+    </div>`;
+  }
+
+  function renderOwnerBarChart(byOwner, metric) {
+    const list = Array.isArray(byOwner) ? byOwner : [];
+    const safeMetric = ['impressions', 'avgImpressions', 'followerGrowth', 'postsCount'].includes(metric) ? metric : 'impressions';
+    const metricBtns = [
+      ['impressions', '总曝光'],
+      ['avgImpressions', '单号均播'],
+      ['followerGrowth', '净涨粉'],
+      ['postsCount', '发帖数'],
+    ].map(([k, lab]) => `<button type="button" class="${safeMetric === k ? 'on' : ''}" data-tm-ov-cm="${k}">${lab}</button>`).join('');
+
+    if (!list.length) {
+      return `<div class="panel tm-chart-card"><div class="ph"><h3>成员产出对比</h3></div><div class="empty" style="height:200px">暂无成员数据</div></div>`;
+    }
+
+    const sorted = [...list].sort((a, b) => (b[safeMetric] ?? -1e15) - (a[safeMetric] ?? -1e15));
+    const shown = sorted.slice(0, 8);
+    const maxAbs = Math.max(...shown.map(r => Math.abs(r[safeMetric] ?? 0)), 1);
+    const sumPos = sorted.reduce((acc, r) => acc + ((r[safeMetric] != null && r[safeMetric] > 0) ? r[safeMetric] : 0), 0);
+
+    const bars = shown.map((r, idx) => {
+      const val = r[safeMetric];
+      const isNeg = val != null && val < 0;
+      const pctWidth = val == null ? 0 : Math.max(val === 0 ? 0 : 4, Math.min(100, (Math.abs(val) / maxAbs) * 100));
+      const share = (safeMetric === 'impressions' || safeMetric === 'postsCount') && sumPos > 0 && val != null && val > 0
+        ? ` (${((val / sumPos) * 100).toFixed(1)}%)`
+        : (isNeg ? ' (掉粉)' : '');
+      const color = isNeg ? '#dc2626' : CHART_PALETTE[idx % CHART_PALETTE.length];
+      const valText = val == null
+        ? '未获取'
+        : (safeMetric === 'followerGrowth'
+          ? `${val > 0 ? '+' : ''}${Number(val).toLocaleString('zh-CN')}`
+          : (safeMetric === 'postsCount' ? `${Number(val).toLocaleString('zh-CN')} 帖` : compactNum(val)));
+      const tip = [
+        `${r.owner} · #${idx + 1}`,
+        `总曝光：${r.impressions == null ? '未获取' : Number(r.impressions).toLocaleString('zh-CN')} · 单号均播：${r.avgImpressions == null ? '–' : Number(r.avgImpressions).toLocaleString('zh-CN')}`,
+        `净涨粉：${r.followerGrowth == null ? '未获取' : (r.followerGrowth > 0 ? '+' : '') + Number(r.followerGrowth).toLocaleString('zh-CN')} · 发帖：${Number(r.postsCount || 0).toLocaleString('zh-CN')} 帖`,
+        `在管账号：${r.totalAccounts} 个（正常 ${r.activeCount} / 养号 ${r.warmingCount} / 冻结 ${r.frozenCount}）`,
+      ].join('\n');
+      return `<div class="tm-hbar-row" data-tip="${esc(tip)}">
+        <div class="tm-hbar-hd">
+          <span class="tm-hbar-name"><i class="tm-rk-dot ${idx < 3 ? `top${idx + 1}` : ''}">${idx + 1}</i><b>${esc(r.owner)}</b><small>${r.totalAccounts}号${r.frozenCount ? ` · 冻${r.frozenCount}` : ''}</small></span>
+          <span class="tm-hbar-val" style="${isNeg ? 'color:var(--crit)' : ''}"><b>${esc(valText)}</b><small>${esc(share)}</small></span>
+        </div>
+        <div class="tm-hbar-track"><i style="width:${pctWidth.toFixed(1)}%;background:${color}"></i></div>
+      </div>`;
+    }).join('');
+
+    return `<div class="panel tm-chart-card">
+      <div class="ph">
+        <h3>成员产出对比</h3>
+        <div class="note"><div class="seg-mini">${metricBtns}</div></div>
+      </div>
+      <div class="pb tm-hbar-list">${bars}${sorted.length > 8 ? `<div class="fine" style="margin:6px 0 0">当前展示前 8 位成员（共 ${sorted.length} 人）</div>` : ''}</div>
+    </div>`;
+  }
+
+  function renderHealthChart(summary, byOwner) {
+    const s = summary || {};
+    const total = s.totalAccounts || 0;
+    const active = s.activeCount || 0;
+    const warming = s.warmingCount || 0;
+    const frozen = s.frozenCount || 0;
+    const abnormalOnly = Math.max(0, total - active - warming - frozen);
+    const warmingWithAbn = Math.max(0, (s.abnormalCount || 0) - abnormalOnly);
+
+    const segs = [
+      { key: 'active', label: '正常运营', count: active, color: '#16a34a' },
+      { key: 'warming', label: '养号中', count: warming, color: '#0a66d1' },
+      { key: 'abnormal', label: '异常预警', count: abnormalOnly, color: '#f59e0b' },
+      { key: 'frozen', label: '冻结封禁', count: frozen, color: '#dc2626' },
+    ];
+    const segPcts = allocateRoundedPcts(segs.map(x => x.count), total, 1);
+    const segWidths = allocateRoundedPcts(segs.map(x => x.count), total, 2);
+
+    const segBar = total > 0
+      ? `<div class="tm-seg-bar">${segs.map((x, idx) => (x.count > 0
+        ? `<i style="width:${segWidths[idx].toFixed(2)}%;background:${x.color}" data-tip="${esc(`${x.label}：${x.count} 个（占比 ${segPcts[idx].toFixed(1)}%）`)}"></i>`
+        : '')).join('')}</div>`
+      : `<div class="tm-seg-bar"></div>`;
+
+    const segLegend = `<div class="tm-health-leg">${segs.map((x, idx) => `<div class="tm-hl-item"><i style="background:${x.color}"></i><span>${esc(x.label)}</span><b>${x.count}</b><small>${segPcts[idx].toFixed(1)}%</small></div>`).join('')}</div>${warmingWithAbn > 0 ? `<div class="fine" style="margin:-8px 0 10px">注：养号中另有 ${warmingWithAbn} 个号存在搜索限流/异常预警</div>` : ''}`;
+
+    const ownerSorted = [...(byOwner || [])]
+      .sort((a, b) => (b.frozenCount + b.abnormalCount) - (a.frozenCount + a.abnormalCount) || b.totalAccounts - a.totalAccounts);
+    const ownerRows = ownerSorted
+      .slice(0, 7)
+      .map(o => {
+        const t = o.totalAccounts || 1;
+        const abn = Math.max(0, t - (o.activeCount || 0) - (o.warmingCount || 0) - (o.frozenCount || 0));
+        const oCounts = [o.activeCount || 0, o.warmingCount || 0, abn, o.frozenCount || 0];
+        const oColors = ['#16a34a', '#0a66d1', '#f59e0b', '#dc2626'];
+        const oWidths = allocateRoundedPcts(oCounts, t, 2);
+        const parts = oCounts.map((c, idx) => (c > 0 ? `<i style="width:${oWidths[idx].toFixed(2)}%;background:${oColors[idx]}"></i>` : '')).join('');
+        const tip = `${o.owner}（共 ${o.totalAccounts} 个号）\n正常 ${o.activeCount} · 养号 ${o.warmingCount} · 异常 ${o.abnormalCount} · 冻结 ${o.frozenCount}（冻结率 ${o.frozenRate}%）`;
+        const riskTag = o.frozenCount > 0
+          ? `<span style="color:var(--crit);font-weight:600">冻 ${o.frozenCount}</span>`
+          : (o.abnormalCount > 0 ? `<span style="color:var(--warn);font-weight:600">异 ${o.abnormalCount}</span>` : `<span style="color:var(--good)">全健康</span>`);
+        return `<div class="tm-hl-owner" data-tip="${esc(tip)}">
+          <span class="tm-hlo-name">${esc(o.owner)}</span>
+          <div class="tm-hlo-bar">${parts}</div>
+          <span class="tm-hlo-stat">${riskTag} · ${o.totalAccounts}号</span>
+        </div>`;
+      }).join('');
+
+    return `<div class="panel tm-chart-card">
+      <div class="ph">
+        <h3>账号健康结构与成员分布</h3>
+        <span class="note">正常率 ${s.activeRate ?? 0}% · 冻结率 ${s.frozenRate ?? 0}%</span>
+      </div>
+      <div class="pb">
+        ${segBar}
+        ${segLegend}
+        <div class="tm-hl-owners">${ownerRows || '<div class="empty" style="height:110px">暂无账号健康数据</div>'}</div>
+        ${ownerSorted.length > 7 ? `<div class="fine" style="margin:6px 0 0">按风险优先展示前 7 位成员（共 ${ownerSorted.length} 人）</div>` : ''}
+      </div>
+    </div>`;
+  }
+
+  function renderPodium(d) {
+    const tab = state.rankTab;
+    const sourceList = tab === 'account'
+      ? (d.accountRanking || [])
+      : (tab === 'type' ? (d.typeRanking || []) : (d.ownerRanking || []));
+    const top3 = sourceList.slice(0, 3);
+    if (!top3.length) return '';
+
+    const activeMetric = (tab === 'account' && d.metric === 'avgImpressions') ? 'impressions' : d.metric;
+    const crownSvg = `<svg class="tm-crown" viewBox="0 0 28 22" width="26" height="20" aria-hidden="true"><path d="M2.5 18L4.5 6.5L10.2 11.5L14 3.5L17.8 11.5L23.5 6.5L25.5 18H2.5Z" fill="#f59e0b" stroke="#b45309" stroke-width="1.5" stroke-linejoin="round"/><circle cx="14" cy="2.6" r="1.8" fill="#fbbf24"/><circle cx="4.2" cy="5.5" r="1.5" fill="#fbbf24"/><circle cx="23.8" cy="5.5" r="1.5" fill="#fbbf24"/></svg>`;
+
+    const buildCard = (r, pos) => {
+      const isChamp = pos === 1;
+      const medalLabel = pos === 1 ? '冠军 · TOP 1' : (pos === 2 ? '亚军 · TOP 2' : '季军 · TOP 3');
+      const pedestalTag = pos === 1 ? 'CHAMPION' : (pos === 2 ? '2ND' : '3RD');
+      let titleHtml = '';
+      let subHtml = '';
+      if (tab === 'account') {
+        titleHtml = `<div class="tm-pod-name">${esc(r.displayName || `@${r.handle}`)}</div>
+          <div class="tm-pod-meta">@${esc(r.handle)} · ${esc(r.owner)} · ${esc(r.accountType)}</div>`;
+        subHtml = `<span>发帖 ${fmt(r.postsCount)}</span><span>涨粉 ${r.followerGrowth == null ? '未获取' : sgn(r.followerGrowth)}</span>`;
+      } else if (tab === 'type') {
+        titleHtml = `<div class="tm-pod-name">${esc(r.accountType)}</div>
+          <div class="tm-pod-meta">赛道共 ${fmt(r.totalAccounts)} 个号 · 冻结率 ${r.frozenRate ?? 0}%</div>`;
+        subHtml = `<span>发布 ${fmt(r.postsCount)}</span><span>均播 ${r.avgImpressions == null ? '–' : esc(compactNum(r.avgImpressions))}</span><span>涨粉 ${r.followerGrowth == null ? '未获取' : sgn(r.followerGrowth)}</span>`;
+      } else {
+        titleHtml = `<div class="tm-pod-name">${esc(r.owner)}</div>
+          <div class="tm-pod-meta">在管 ${fmt(r.totalAccounts)} 号（正常 ${fmt(r.activeCount)} / 冻 ${fmt(r.frozenCount)}）</div>`;
+        subHtml = `<span>发布 ${fmt(r.postsCount)}</span><span>均播 ${r.avgImpressions == null ? '–' : esc(compactNum(r.avgImpressions))}</span><span>涨粉 ${r.followerGrowth == null ? '未获取' : sgn(r.followerGrowth)}</span>`;
+      }
+      return `<div class="tm-pod-slot slot-${pos}">
+        <div class="tm-pod-card pod-${pos}">
+          <div class="tm-pod-top">
+            <span class="tm-rank-badge">${isChamp ? crownSvg : ''}${medalLabel}</span>
+            ${rankDeltaBadge(r.rankDelta, r.prevRank)}
+          </div>
+          ${titleHtml}
+          <div class="tm-pod-val">${esc(formatMetricValue(activeMetric, r.metricValue))}</div>
+          <div class="tm-pod-mom"><span class="tm-pod-mlab">${esc(metricLabel(activeMetric))}</span>${momChip(r.metricMom)}</div>
+          <div class="tm-pod-sub">${subHtml}</div>
+        </div>
+        <div class="tm-pedestal ped-${pos}">
+          <span class="tm-ped-num">${pos}</span>
+          <span class="tm-ped-tag">${pedestalTag}</span>
+        </div>
+      </div>`;
+    };
+
+    // 桌面端经典游戏三角形排列：左 2 · 中 1（最高）· 右 3；不足 3 人自动居中平衡
+    const arranged = top3.length >= 3
+      ? [buildCard(top3[1], 2), buildCard(top3[0], 1), buildCard(top3[2], 3)]
+      : (top3.length === 2 ? [buildCard(top3[1], 2), buildCard(top3[0], 1)] : [buildCard(top3[0], 1)]);
+
+    return `<div class="tm-podium-stage count-${top3.length}">${arranged.join('')}</div>`;
   }
 
   function renderOverview(S, rerender) {
@@ -301,11 +720,20 @@
       tableHtml = `${filterBar}<div class="tw"><table><thead><tr><th>账号</th><th>成员</th><th>类型</th><th>状态</th><th class="n">当前粉丝</th><th class="n">涨粉</th><th class="n">发布</th><th class="n">曝光</th><th class="n">互动率</th></tr></thead><tbody>${rows}</tbody></table></div>${filtered.length > 200 ? `<p class="fine">当前展示前 200 个号，可使用上方筛选精确定位。</p>` : ''}`;
     }
 
+    const chartsGrid = `<div class="tm-charts-grid">
+      ${renderTrendChart(d.dailyTrend)}
+      ${renderTypeDonut(d.byAccountType, s.impressions)}
+      ${renderOwnerBarChart(d.byOwner, state.overviewChartMetric)}
+      ${renderHealthChart(s, d.byOwner)}
+    </div>`;
+
     return `<div class="tm-bar">
         <div class="tm-bar-l"><div class="ctabs" style="margin:0">${rangeTabs}</div><span class="mpill">${esc(d.window?.fullLabel || '')}</span></div>
         <div class="tm-bar-r"><a class="btn" href="#/team/accounts">管理团队名单</a>${syncBtn}</div>
       </div>
       ${cards}
+      <div class="sec"><h2>组内多维可视化</h2><span class="note">悬停图表查看精准明细 · 实时联动当前时间窗口</span></div>
+      ${chartsGrid}
       <div class="sec"><h2>组内多维拆解</h2><span class="note">单库共享采集 · 个人矩阵号已自动归入「${esc(d.viewerOwner || d.config?.selfOwnerName || '我')}」名下</span></div>
       <div class="panel">
         <div class="ctabs" style="margin:0 0 14px">${viewTabs}</div>
@@ -330,7 +758,8 @@
     ];
     for (const r of (d.byOwner || [])) {
       const pctStr = r.mom?.impressions?.pct != null ? `${r.mom.impressions.pct > 0 ? '+' : ''}${r.mom.impressions.pct}%` : '–';
-      lines.push(`| ${r.owner} | ${r.totalAccounts}/${r.activeCount}/${r.frozenCount}/${r.newAccounts} | ${r.postsCount} | ${r.impressions == null ? '未获取' : Number(r.impressions).toLocaleString('zh-CN')} | ${pctStr} | ${r.followerGrowth == null ? '未获取' : (r.followerGrowth > 0 ? '+' : '') + Number(r.followerGrowth).toLocaleString('zh-CN')} |`);
+      const safeOwner = String(r.owner || '').replace(/\|/g, '｜');
+      lines.push(`| ${safeOwner} | ${r.totalAccounts}/${r.activeCount}/${r.frozenCount}/${r.newAccounts} | ${r.postsCount} | ${r.impressions == null ? '未获取' : Number(r.impressions).toLocaleString('zh-CN')} | ${pctStr} | ${r.followerGrowth == null ? '未获取' : (r.followerGrowth > 0 ? '+' : '') + Number(r.followerGrowth).toLocaleString('zh-CN')} |`);
     }
     return lines.join('\n');
   }
@@ -459,21 +888,7 @@
 
     const opts = (d.periodOptions || []).map(p => `<option value="${esc(p.key)}" ${p.key === d.window?.key ? 'selected' : ''}>${esc(p.label)}${p.tag ? ` · ${esc(p.tag)}` : ''}</option>`).join('');
 
-    const top3 = (d.ownerRanking || []).slice(0, 3);
-    const podium = top3.length ? `<div class="tm-podium">${top3.map((r, idx) => `
-      <div class="tm-pod r${idx + 1}">
-        <div class="tm-pod-top">
-          <span class="tm-rank-badge">TOP ${r.rank}</span>
-          ${rankDeltaBadge(r.rankDelta, r.prevRank)}
-        </div>
-        <div class="tm-pod-name">${esc(r.owner)}</div>
-        <div class="tm-pod-val">${esc(formatMetricValue(d.metric, r.metricValue))} ${momChip(r.metricMom)}</div>
-        <div class="tm-pod-sub">
-          <span>账号 ${fmt(r.totalAccounts)}（冻 ${fmt(r.frozenCount)}）</span>
-          <span>发布 ${fmt(r.postsCount)}</span>
-          <span>涨粉 ${r.followerGrowth == null ? '未获取' : sgn(r.followerGrowth)}</span>
-        </div>
-      </div>`).join('')}</div>` : '';
+    const podium = renderPodium(d);
 
     const boardTabs = [
       ['owner', `人员排名（${(d.ownerRanking || []).length}）`],
@@ -495,7 +910,11 @@
       </tr>`).join('') || '<tr><td colspan="8"><div class="empty" style="height:14vh">暂无人员排名数据</div></td></tr>';
       boardHtml = `<div class="tw"><table><thead><tr><th>排名</th><th>成员</th><th class="n">在管账号</th><th class="n">总曝光</th><th class="n">单号均曝光</th><th class="n">净涨粉</th><th class="n">发布条数</th><th class="n">主指标环比</th></tr></thead><tbody>${rows}</tbody></table></div>`;
     } else if (state.rankTab === 'account') {
-      const typeOpts = (d.availableTypes || []).map(t => `<option value="${esc(t)}" ${state.rankAccountType === t ? 'selected' : ''}>${esc(t)}</option>`).join('');
+      const availTypes = d.availableTypes || [];
+      const extraTypeOpt = state.rankAccountType !== 'all' && !availTypes.includes(state.rankAccountType)
+        ? `<option value="${esc(state.rankAccountType)}" selected>${esc(state.rankAccountType)}（本期无数据）</option>`
+        : '';
+      const typeOpts = availTypes.map(t => `<option value="${esc(t)}" ${state.rankAccountType === t ? 'selected' : ''}>${esc(t)}</option>`).join('') + extraTypeOpt;
       const typeFilter = `<div style="margin-bottom:10px;display:flex;align-items:center;gap:8px">
         <select class="tm-sel" id="tm-rk-type-filter"><option value="all">全部账号类型</option>${typeOpts}</select>
         <span class="fine" style="margin:0">展示前 100 名 · 当前按 ${esc(metricLabel(d.metric === 'avgImpressions' ? 'impressions' : d.metric))} 降序</span>
@@ -767,7 +1186,7 @@
     };
     if (teamMcp.dataDir) teamMcpEntry.env = { XM_DATA_DIR: teamMcp.dataDir };
     const teamMcpJson = JSON.stringify({ mcpServers: { [teamMcp.serverName]: teamMcpEntry } }, null, 2);
-    const teamMcpToolsHtml = (teamMcp.tools || []).map(t => `<div class="mcp-tool"><b>${esc(t.name)}</b><span>${esc(t.description)}</span></div>`).join('');
+    const teamMcpToolsHtml = (teamMcp.tools || []).map(t => `<div class="mcp-tool"><code>${esc(t.name)}</code><span>${esc(t.description)}</span></div>`).join('');
     const teamMcpPrompt = `请帮我把本地「X 团队数据监控」独立只读 MCP Server（与个人版完全隔离）配置到当前 AI 客户端：\n1. 服务名：${teamMcp.serverName}\n2. 启动命令：${teamMcp.command} ${teamMcp.entryPath}\n3. 环境变量：XM_DATA_DIR=${teamMcp.dataDir}\n配置完成后请调用 get_team_overview 核验连通。`;
 
     return `<details class="panel cfg-fold" ${openAttr}>
@@ -833,6 +1252,8 @@
     if (ovRange) { state.overviewRange = ovRange.dataset.tmOvRange; render(); return true; }
     const ovTab = t.closest('[data-tm-ov-tab]');
     if (ovTab) { state.overviewTab = ovTab.dataset.tmOvTab; render(); return true; }
+    const ovCm = t.closest('[data-tm-ov-cm]');
+    if (ovCm) { state.overviewChartMetric = ovCm.dataset.tmOvCm; render(); return true; }
     const wkMode = t.closest('[data-tm-wk-mode]');
     if (wkMode) { state.weeklyMode = wkMode.dataset.tmWkMode; state.weeklyStart = ''; render(); return true; }
     const wkTab = t.closest('[data-tm-wk-tab]');
