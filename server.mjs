@@ -69,6 +69,7 @@ const STATIC_FILES = {
   '/static/mt.css': ['web/mt.css', 'text/css; charset=utf-8'],
   '/static/mt.js': ['web/mt.js', 'text/javascript; charset=utf-8'],
   '/static/editorial.js': ['web/editorial.js', 'text/javascript; charset=utf-8'],
+  '/static/team.js': ['web/team.js', 'text/javascript; charset=utf-8'],
   '/static/app.js': ['web/app.js', 'text/javascript; charset=utf-8'],
   '/static/metrics.js': ['web/metrics.js', 'text/javascript; charset=utf-8'],
   '/static/icon-180.png': ['web/icon-180.png', 'image/png'],
@@ -503,7 +504,7 @@ export function createHandler({ appRoot, dataDir, key, db, twitterBin = 'twitter
           return send(res, 200, { ok: true, account: result });
         }
         if (action === 'batch') {
-          const result = batchUpdateTeamAccounts(db, body, { by: 'team-batch' });
+          const result = batchUpdateTeamAccounts(db, { ...body, action: body.batchAction || 'edit' }, { by: 'team-batch' });
           invalidateCache();
           return send(res, 200, { ok: true, ...result });
         }
@@ -679,9 +680,9 @@ export function createHandler({ appRoot, dataDir, key, db, twitterBin = 'twitter
       }, req);
     }
     if (url.pathname === '/api/team/export.csv') {
-      const cfg = readTeamConfig(dataDir);
+      const viewerOwner = viewerOwnerOf(req);
       const csv = exportTeamAccountsCsv(db, {
-        selfOwnerName: cfg.selfOwnerName,
+        selfOwnerName: viewerOwner,
         owner: url.searchParams.get('owner') || '',
         accountType: url.searchParams.get('accountType') || '',
         health: url.searchParams.get('health') || 'all',

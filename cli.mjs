@@ -16,6 +16,7 @@ import { dispatchDueRemindersToTelegram } from './lib/reminders.mjs';
 import { loadDemo } from './lib/demo.mjs';
 import { loadPagesDemo } from './lib/pages-demo.mjs';
 import { loadReportsDemo } from './lib/reports-demo.mjs';
+import { loadTeamDemo } from './lib/team-demo.mjs';
 import { exportDramaSheet } from './lib/drama-sheet.mjs';
 import { ingestLegacy } from './lib/legacy.mjs';
 import { backupDatabase, restoreDatabase } from './lib/backup.mjs';
@@ -429,6 +430,13 @@ if (isMain) {
       loadReportsDemo(cfg.dataDir, flags.at ? new Date(flags.at) : new Date());
       console.log('日报、周报、月报的假数据已写入。');
     }
+    else if (command === 'load-team-demo') {
+      const cfg = resolveConfig({ dataDir: flags['data-dir'] });
+      assertSafeDataDir(cfg.dataDir, cfg.appRoot);
+      ensureLayout(cfg.dataDir);
+      loadTeamDemo(cfg.dataDir, flags.at ? new Date(flags.at) : new Date());
+      console.log('团队模式 4 页看板的演示数据已写入。');
+    }
     else if (command === 'export' && arg === 'drama-weekly') {
       const { cfg, db } = openConfigured(flags);
       try {
@@ -484,6 +492,7 @@ if (isMain) {
       console.error('      node cli.mjs ingest <run_id>');
       console.error('      node cli.mjs load-demo');
       console.error('      node cli.mjs load-reports-demo');
+      console.error('      node cli.mjs load-team-demo');
       console.error('      node cli.mjs export drama-weekly [--out 路径]');
       console.error('      node cli.mjs import-seed');
       console.error('      node cli.mjs ingest-legacy [--dry-run] <文件>...');

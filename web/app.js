@@ -42,6 +42,19 @@ let showGrowth = (() => {
   try { return localStorage.getItem('xm_show_growth') === '1'; }
   catch { return false; }
 })();
+let workspaceMode = (() => {
+  try { return localStorage.getItem('xm_workspace_mode') === 'team' ? 'team' : 'personal'; }
+  catch { return 'personal'; }
+})();
+function setWorkspaceMode(mode, { navigate = true } = {}) {
+  workspaceMode = mode === 'team' ? 'team' : 'personal';
+  try { localStorage.setItem('xm_workspace_mode', workspaceMode); } catch { /* 忽略隐私模式限制 */ }
+  if (workspaceMode === 'team') window.TeamUI?.invalidate();
+  if (!navigate) return;
+  const target = workspaceMode === 'team' ? '#/team/overview' : '#/screen';
+  if (location.hash !== target) location.hash = target;
+  else render();
+}
 const tile = (lab, val, sub = '', cls = '') => `<div class="panel tile ${cls}"><div class="lab">${lab}</div><div class="val">${val}</div>${sub ? `<div class="dl">${sub}</div>` : ''}</div>`;
 const sec = (title, note = '') => `<div class="sec"><h2>${title}</h2><span class="note">${note}</span></div>`;
 
@@ -271,6 +284,7 @@ function vTraffic() {
         `浏览 ${metricText(row.top.impressions)}`,
         `赞 ${metricText(row.top.likes)}`,
         `转 ${metricText(row.top.reposts)}`,
+        `评 ${metricText(row.top.replies)}`,
         `藏 ${metricText(row.top.bookmarks)}`,
       ].join(' · ');
       topCell = `<div class="rep-post">
@@ -648,7 +662,7 @@ function formatRunLists(raw) {
   } catch {
     arr = String(raw).split(',').map(s => s.trim()).filter(Boolean);
   }
-  const map = { matrix: '矩阵账号', benchmark: '参考对标' };
+  const map = { matrix: '矩阵账号', benchmark: '参考对标', team: '团队账号' };
   return arr.map(k => map[k] || k).join(' + ');
 }
 
@@ -864,6 +878,7 @@ function vSystem() {
     </div>
 
     ${sec('高级配置', '')}
+    ${window.TeamUI ? TeamUI.renderSystemSection(S, foldAttr) : ''}
     <details class="panel cfg-fold" ${foldAttr('mcp')}>
       <summary><div class="cfg-fold-hd"><h3>MCP 外部 AI 接入（Claude / Cursor / Codex / T3）</h3><span class="st-chip published"><i>✓</i>${(mcpInfo.tools || []).length || 6} 个工具就绪 · 对标隔离</span></div></summary>
       <div class="cfg-fold-body">
@@ -1036,10 +1051,33 @@ function renderBellOverlay() {
   return bellHtml + modalHtml;
 }
 
+function isEditingForm() {
+  const ae = document.activeElement;
+  return Boolean(ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName) && /^(wl|kpi|tg|ai|rem|sched|tm|obs)-/.test(ae.id || ''));
+}
 function render() {
-  const hash = location.hash || '#/screen';
+  const activeEl = document.activeElement;
+  const focusKeep = activeEl && activeEl.id === 'tm-ac-search'
+    ? { id: activeEl.id, start: activeEl.selectionStart, end: activeEl.selectionEnd }
+    : null;
+  const defaultHash = workspaceMode === 'team' ? '#/team/overview' : '#/screen';
+  const hash = location.hash || defaultHash;
   const parts = hash.slice(2).split('/');
-  const key = parts[0] || 'screen';
+  const key = parts[0] || (workspaceMode === 'team' ? 'team' : 'screen');
+  if (key === 'team' && workspaceMode !== 'team') {
+    workspaceMode = 'team';
+    try { localStorage.setItem('xm_workspace_mode', 'team'); } catch { /* 忽略 */ }
+  } else if (['screen', 'matrix', 'traffic', 'calendar', 'watchlist', 'posts', 'post'].includes(key) && workspaceMode !== 'personal') {
+    workspaceMode = 'personal';
+    try { localStorage.setItem('xm_workspace_mode', 'personal'); } catch { /* 忽略 */ }
+  }
+  const teamSub = parts[1] || 'overview';
+  const teamViews = {
+    overview: () => TeamUI.renderOverview(S, render),
+    weekly: () => TeamUI.renderWeekly(S, render),
+    rankings: () => TeamUI.renderRankings(S, render),
+    accounts: () => TeamUI.renderAccounts(S, render),
+  };
   const views = {
     screen: vScreen,
     matrix: vMatrix,
@@ -1049,20 +1087,31 @@ function render() {
     system: vSystem,
     posts: () => vPosts(parts[1] ? decodeURIComponent(parts[1]) : ''),
     post: () => vPostDetail(parts[1] ? decodeURIComponent(parts[1]) : ''),
+    team: () => (teamViews[teamSub] || teamViews.overview)(),
   };
-  const view = views[key] || vScreen;
-  const navActive = key === 'posts' || key === 'post' ? 'matrix' : (views[key] ? key : 'screen');
+  const view = views[key] || (workspaceMode === 'team' ? views.team : vScreen);
+  const navActive = key === 'team'
+    ? `team-${teamViews[teamSub] ? teamSub : 'overview'}`
+    : (key === 'posts' || key === 'post' ? 'matrix' : (views[key] ? key : 'screen'));
   after = () => {};
-  $('#app').innerHTML = topbar(S, navActive) + view() + renderBellOverlay();
+  $('#app').innerHTML = topbar(S, navActive, workspaceMode) + view() + renderBellOverlay();
   after();
+  if (focusKeep) {
+    const nextEl = document.getElementById(focusKeep.id);
+    if (nextEl) {
+      nextEl.focus();
+      try { nextEl.setSelectionRange(focusKeep.start ?? nextEl.value.length, focusKeep.end ?? nextEl.value.length); } catch { /* 忽略 */ }
+    }
+  }
 }
 function syncProbePoll() {
-  const needPoll = (S?.watchlist || []).some(item => item.status === 'checking') || Boolean(S?.ops?.running);
+  const needPoll = (S?.watchlist || []).some(item => item.status === 'checking')
+    || Boolean(S?.ops?.running)
+    || Boolean(window.TeamUI?.hasPendingProbe?.());
   if (needPoll && !probePollTimer) {
     probePollTimer = setInterval(() => {
-      if (document.hidden) return;
-      const ae = document.activeElement;
-      if (ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName) && /^(wl|kpi|tg|ai|rem|sched)-/.test(ae.id || '')) return;
+      if (document.hidden || isEditingForm()) return;
+      if (window.TeamUI?.hasPendingProbe?.()) window.TeamUI.invalidate();
       load();
     }, 2000);
   } else if (!needPoll && probePollTimer) {
@@ -1078,6 +1127,7 @@ async function load() {
     if (lastRunSig && sig !== lastRunSig) {
       postCache.clear();
       calCache.clear();
+      window.TeamUI?.invalidate();
     }
     lastRunSig = sig;
     S = next;
@@ -1088,6 +1138,12 @@ async function load() {
   }
 }
 document.addEventListener('click', async (event) => {
+  const wsBtn = event.target.closest('[data-ws-mode]');
+  if (wsBtn) {
+    setWorkspaceMode(wsBtn.dataset.wsMode, { navigate: true });
+    return;
+  }
+  if (window.TeamUI && await TeamUI.handleClick(event, { render, load })) return;
   if (event.target.closest('#bell-btn')) {
     bellOpen = !bellOpen;
     render();
@@ -1589,6 +1645,7 @@ document.addEventListener('click', async (event) => {
   }
 });
 document.addEventListener('change', async (event) => {
+  if (window.TeamUI && TeamUI.handleChange(event, { render, load })) return;
   const input = event.target;
   if (input.id === 'cal-month-pick') {
     calMonth = input.value;
@@ -1745,8 +1802,11 @@ document.addEventListener('focusin', (event) => {
 document.addEventListener('focusout', (event) => {
   if (event.target.closest?.('.anom-chip')) hideAnomPop();
 });
+document.addEventListener('input', (event) => {
+  if (window.TeamUI) TeamUI.handleInput(event, { render, load });
+});
 addEventListener('scroll', hideAnomPop, true);
 addEventListener('hashchange', () => { hideAnomPop(); if (S) { render(); scrollTo(0, 0); } });
 addEventListener('resize', () => { hideAnomPop(); after(); });
 load();
-setInterval(() => { if (!document.hidden && S) load(); }, 60000);
+setInterval(() => { if (!document.hidden && S && !isEditingForm()) load(); }, 60000);
