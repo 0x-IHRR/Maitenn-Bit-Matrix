@@ -355,3 +355,201 @@ test('边界保护：真实库拒绝误跑 loadTeamDemo、周六早间本周有�
   assert.match(twoRes.rkHtml, /tm-podium-stage count-2/);
   assert.ok(twoRes.rkHtml.indexOf('slot-2') < twoRes.rkHtml.indexOf('slot-1'));
 });
+
+test('右侧可滚动双层详情抽屉（成员详情 -> 单账号公开帖子流水）：API 隔离与前端双层交互闭环', async () => {
+  const dir = tempDir();
+  const now = new Date('2026-12-05T12:30:00+08:00');
+  loadTeamDemo(dir, now);
+
+  // 额外插入 1 个个人对标号，验证 /api/team/member 与 /api/team/account-posts 严格不泄露对标
+  const { openDatabase } = await import('../lib/db.mjs');
+  const db = openDatabase(path.join(dir, 'monitor.db'));
+  db.prepare(`INSERT INTO watchlist (handle, list, "group", display_name, enabled, status, in_team, updated_at, updated_by) VALUES ('bench_secret', 'benchmark', '对标', '外部对标', 1, 'ok', 0, ?, 'test')`).run(now.toISOString());
+  db.close();
+
+  const started = await startServer({ dataDir: dir, port: 0, seed: false });
+  const base = `http://127.0.0.1:${started.port}`;
+  try {
+    const login = await fetch(`${base}/?key=${encodeURIComponent(started.key)}`, { redirect: 'manual' });
+    const cookie = login.headers.get('set-cookie').split(';')[0];
+
+    // 1. /api/team/member 参数校验与 404
+    const badMem = await fetch(`${base}/api/team/member`, { headers: { cookie } });
+    assert.equal(badMem.status, 400);
+    const missMem = await fetch(`${base}/api/team/member?owner=${encodeURIComponent('查无此人')}`, { headers: { cookie } });
+    assert.equal(missMem.status, 404);
+
+    // 2. /api/team/member 正常返回：排名、曝光占比、个人日走势、赛道拆解、Top 5 帖、名下账号明细
+    const memRes = await fetch(`${base}/api/team/member?owner=${encodeURIComponent('苏晴')}&range=last_week`, { headers: { cookie } });
+    assert.equal(memRes.status, 200);
+    const mem = await memRes.json();
+    assert.equal(mem.owner, '苏晴');
+    assert.equal(mem.dailyTrend.length, 7);
+    assert.ok(mem.rank >= 1 && mem.rank <= 7);
+    assert.ok(mem.impressionsSharePct > 0 && mem.impressionsSharePct <= 100);
+    assert.equal(mem.availableOwners.length, 7);
+    assert.ok(mem.topPosts.length >= 1 && mem.topPosts.length <= 5);
+    assert.equal(mem.accounts.every(a => a.owner === '苏晴'), true);
+
+    // 3. /api/team/account-posts：对标号拒绝返回 404；团队成员账号正常返回公开帖子与赞转评藏
+    const benchRes = await fetch(`${base}/api/team/account-posts?handle=bench_secret`, { headers: { cookie } });
+    assert.equal(benchRes.status, 404);
+
+    const acctRes = await fetch(`${base}/api/team/account-posts?handle=demo_su_d1&range=30d`, { headers: { cookie } });
+    assert.equal(acctRes.status, 200);
+    const acctData = await acctRes.json();
+    assert.equal(acctData.account.handle, 'demo_su_d1');
+    assert.equal(acctData.account.owner, '苏晴');
+    assert.ok(acctData.posts.length >= 5);
+    assert.ok(acctData.posts[0].createdAt >= acctData.posts[acctData.posts.length - 1].createdAt);
+    assert.equal(typeof acctData.posts[0].likes, 'number');
+    assert.equal(typeof acctData.posts[0].replies, 'number');
+    assert.equal(typeof acctData.posts[0].bookmarks, 'number');
+
+    // 4. 在 VM 中验证持久抽屉外壳双层打开、切换与 Escape 关闭
+    const mtCode = fs.readFileSync(path.join(ROOT, 'web/mt.js'), 'utf8');
+    const teamCode = fs.readFileSync(path.join(ROOT, 'web/team.js'), 'utf8');
+    let drawerRoot = null;
+    const hdNode = { innerHTML: '' };
+    const bodyNode = { innerHTML: '', scrollTop: 0 };
+    const asideNode = { attrs: {}, setAttribute(k, v) { this.attrs[k] = v; } };
+    const drawerHtml = () => `${hdNode.innerHTML}\n${bodyNode.innerHTML}`;
+    const keyListeners = [];
+    const bodyEl = {
+      style: { overflow: '' },
+      append(el) { if (el.id === 'tm-drawer-root') drawerRoot = el; },
+    };
+    const ctx = {
+      window: {},
+      URLSearchParams,
+      setTimeout,
+      clearTimeout,
+      addEventListener: (ev, fn) => { if (ev === 'keydown') keyListeners.push(fn); },
+      document: {
+        getElementById: (id) => (id === 'tm-drawer-root' ? drawerRoot : null),
+        createElement: () => ({
+          id: '',
+          className: '',
+          innerHTML: '',
+          style: {},
+          classList: {
+            set: new Set(),
+            toggle(c, on) { if (on) this.set.add(c); else this.set.delete(c); },
+          },
+          querySelector: (sel) => {
+            if (sel === '.tm-drawer-hd') return hdNode;
+            if (sel === '.tm-drawer-body') return bodyNode;
+            if (sel === '.tm-drawer') return asideNode;
+            return null;
+          },
+          remove() {},
+        }),
+        addEventListener: () => {},
+        body: bodyEl,
+      },
+      Editorial: { groupPill: (g) => `<span class="grp-pill">${g}</span>` },
+    };
+    ctx.window = ctx;
+    vm.createContext(ctx);
+    vm.runInContext(mtCode, ctx);
+    ctx.api = (url) => {
+      if (url.includes('/api/team/member')) return Promise.resolve(mem);
+      if (url.includes('/api/team/account-posts')) return Promise.resolve(acctData);
+      return Promise.resolve({});
+    };
+    ctx.postJson = () => Promise.resolve({});
+    ctx.toast = () => {};
+    vm.runInContext(teamCode, ctx);
+
+    // 打开成员详情抽屉（第一层）
+    ctx.TeamUI.openMemberDrawer('苏晴', { range: 'last_week' });
+    await new Promise(resolve => setTimeout(resolve, 10));
+    assert.equal(ctx.TeamUI.isDrawerOpen(), true);
+    assert.equal(bodyEl.style.overflow, 'hidden');
+    assert.match(drawerHtml(), /苏晴 · 日曝光与发帖走势/);
+    assert.match(drawerHtml(), /窗口最高曝光 Top 5 帖/);
+    assert.match(drawerHtml(), /追光短剧1号/);
+
+    // 点击成员名下账号钻入第二层（单账号公开帖子流水）
+    const openAcctEl = {
+      dataset: { tmOpenAccount: 'demo_su_d1', tmAcctOwner: '苏晴', tmCtxRange: '30d' },
+      closest: (sel) => (sel === '[data-tm-open-account]' ? openAcctEl : null),
+    };
+    await ctx.TeamUI.handleClick({ target: openAcctEl }, { render: () => {}, load: async () => {} });
+    await new Promise(resolve => setTimeout(resolve, 10));
+    assert.match(drawerHtml(), /← 返回 苏晴/);
+    assert.match(drawerHtml(), /公开帖子流水/);
+    assert.match(drawerHtml(), /去 X 看原帖/);
+
+    // 点击按曝光最高排序（服务端 sort=impressions 请求）
+    const sortEl = { dataset: { tmDrPsort: 'impressions' }, closest: (sel) => (sel === '[data-tm-dr-psort]' ? sortEl : null) };
+    await ctx.TeamUI.handleClick({ target: sortEl }, { render: () => {}, load: async () => {} });
+    await new Promise(resolve => setTimeout(resolve, 10));
+    assert.match(drawerHtml(), /data-tm-dr-psort="impressions"/);
+
+    // 点返回回到成员详情层
+    const backEl = { dataset: { tmDrBack: '苏晴' }, closest: (sel) => (sel === '[data-tm-dr-back]' ? backEl : null) };
+    await ctx.TeamUI.handleClick({ target: backEl }, { render: () => {}, load: async () => {} });
+    await new Promise(resolve => setTimeout(resolve, 10));
+    assert.match(drawerHtml(), /窗口最高曝光 Top 5 帖/);
+
+    // 按 Escape 关闭抽屉并解锁页面滚动
+    keyListeners.forEach(fn => fn({ key: 'Escape' }));
+    assert.equal(ctx.TeamUI.isDrawerOpen(), false);
+    assert.equal(bodyEl.style.overflow, '');
+
+    // 5. 安全与边界回归：恶意 URL 过滤、LIMIT 截断不误算互动、新入组号查历史周同口径、暂搁可回看/移出与解绑 404
+    const db2 = openDatabase(path.join(dir, 'monitor.db'));
+    db2.prepare(`UPDATE posts SET url = 'javascript:alert(1)' WHERE handle = 'demo_su_d1'`).run();
+    db2.prepare(`UPDATE watchlist SET status = 'paused', enabled = 0 WHERE handle = 'demo_shen_t1'`).run();
+    db2.prepare(`UPDATE watchlist SET status = 'removed', enabled = 0 WHERE handle = 'demo_zhou_d2'`).run();
+    db2.prepare(`UPDATE watchlist SET in_team = 0 WHERE handle = 'demo_self_tech1'`).run();
+    db2.close();
+
+    // 5a. 截断 LIMIT=2 时，顶部全窗口互动汇总与无截断时一致，且后端 sort=impressions 直接返回全局最高曝光帖，恶意 URL 被清洗
+    const fullAcct = await (await fetch(`${base}/api/team/account-posts?handle=demo_su_d1&range=30d&limit=200`, { headers: { cookie } })).json();
+    const truncAcct = await (await fetch(`${base}/api/team/account-posts?handle=demo_su_d1&range=30d&limit=2&sort=impressions`, { headers: { cookie } })).json();
+    assert.equal(truncAcct.posts.length, 2);
+    assert.equal(truncAcct.truncated, fullAcct.totalPosts > 2);
+    assert.equal(truncAcct.account.likes, fullAcct.account.likes);
+    assert.equal(truncAcct.account.bookmarks, fullAcct.account.bookmarks);
+    assert.ok(truncAcct.posts[0].impressions >= truncAcct.posts[1].impressions);
+    assert.match(truncAcct.posts[0].url, /^https:\/\/x\.com\//);
+    assert.doesNotMatch(truncAcct.posts[0].url, /javascript:/i);
+
+    // 5b. 本周新增号 demo_su_s2 查上周历史窗口：上下同口径（0帖、空数组、有 windowNote）
+    const histNew = await (await fetch(`${base}/api/team/account-posts?handle=demo_su_s2&range=last_week`, { headers: { cookie } })).json();
+    assert.equal(histNew.totalPosts, 0);
+    assert.equal(histNew.posts.length, 0);
+    assert.equal(histNew.account.likes, null);
+    assert.match(histNew.windowNote, /入组/);
+
+    // 5c. 暂搁号可只读回看历史公开帖；已移出号与已解绑个人矩阵号严格 404
+    const pausedRes = await fetch(`${base}/api/team/account-posts?handle=demo_shen_t1&range=30d`, { headers: { cookie } });
+    assert.equal(pausedRes.status, 200);
+    const pausedData = await pausedRes.json();
+    assert.match(pausedData.windowNote, /暂搁/);
+    const removedRes = await fetch(`${base}/api/team/account-posts?handle=demo_zhou_d2&range=30d`, { headers: { cookie } });
+    assert.equal(removedRes.status, 404);
+    const unboundRes = await fetch(`${base}/api/team/account-posts?handle=demo_self_tech1&range=30d`, { headers: { cookie } });
+    assert.equal(unboundRes.status, 404);
+
+    // 5d. A -> B 异步乱序回包与 invalidate() 探活轮询期间，抽屉不串数据、不卡死
+    const pending = [];
+    ctx.api = (url) => new Promise((resolve) => { pending.push({ url, resolve }); });
+    ctx.TeamUI.openMemberDrawer('苏晴', { range: 'this_week' });
+    ctx.TeamUI.openMemberDrawer('陈默', { range: 'this_week' });
+    ctx.TeamUI.invalidate(); // 模拟探活轮询刷新，不应作废陈默的在途请求
+    assert.equal(pending.length, 2);
+    // 故意先回过期的「苏晴」旧包，再回最新的「陈默」包
+    pending[0].resolve({ ...mem, owner: '苏晴' });
+    await new Promise(resolve => setTimeout(resolve, 5));
+    assert.doesNotMatch(drawerHtml(), /苏晴 · 日曝光与发帖走势/);
+    pending[1].resolve({ ...mem, owner: '陈默' });
+    await new Promise(resolve => setTimeout(resolve, 5));
+    assert.match(drawerHtml(), /陈默 · 日曝光与发帖走势/);
+  } finally {
+    await new Promise(resolve => started.server.close(resolve));
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

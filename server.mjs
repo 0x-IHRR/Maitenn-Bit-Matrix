@@ -35,7 +35,7 @@ import {
   updateTeamAccount,
 } from './lib/team-accounts.mjs';
 import { readTeamConfig, writeTeamConfig } from './lib/team-config.mjs';
-import { loadTeamHealthDetail, loadTeamOverview, loadTeamRankings, loadTeamWeeklyReport } from './lib/team-query.mjs';
+import { loadTeamAccountPosts, loadTeamHealthDetail, loadTeamMemberDetail, loadTeamOverview, loadTeamRankings, loadTeamWeeklyReport } from './lib/team-query.mjs';
 import { applyWatchAction, markChecking, readNotices, seedIfNew, syncWatchlist } from './lib/watchlist.mjs';
 import { probeAccount } from './lib/fetch.mjs';
 
@@ -655,6 +655,58 @@ export function createHandler({ appRoot, dataDir, key, db, twitterBin = 'twitter
         viewerOwner,
         ...loadTeamRankings(db, { selfOwnerName: viewerOwner, periodKind, periodKey, metric, accountType, now }),
       }, 'application/json; charset=utf-8', {}, req);
+    }
+    if (url.pathname === '/api/team/member') {
+      const now = new Date();
+      const cfg = readTeamConfig(dataDir);
+      const viewerOwner = viewerOwnerOf(req);
+      const owner = (url.searchParams.get('owner') || '').trim();
+      if (!owner) return send(res, 400, { error: '请提供成员名称 owner' });
+      const range = url.searchParams.get('range') || 'this_week';
+      const weekStart = url.searchParams.get('week') || '';
+      const monthKey = url.searchParams.get('month') || '';
+      try {
+        const detail = loadTeamMemberDetail(db, {
+          selfOwnerName: viewerOwner,
+          owner,
+          range,
+          weekStart,
+          monthKey,
+          now,
+        });
+        if (!detail) return send(res, 404, { error: `找不到团队成员「${owner}」` });
+        return send(res, 200, { config: cfg, viewerOwner, ...detail }, 'application/json; charset=utf-8', {}, req);
+      } catch (error) {
+        return send(res, 400, { error: error.message });
+      }
+    }
+    if (url.pathname === '/api/team/account-posts') {
+      const now = new Date();
+      const cfg = readTeamConfig(dataDir);
+      const viewerOwner = viewerOwnerOf(req);
+      const handle = (url.searchParams.get('handle') || '').trim();
+      if (!handle) return send(res, 400, { error: '请提供账号 handle' });
+      const range = url.searchParams.get('range') || 'this_week';
+      const weekStart = url.searchParams.get('week') || '';
+      const monthKey = url.searchParams.get('month') || '';
+      const sort = url.searchParams.get('sort') || 'time';
+      const limit = Number(url.searchParams.get('limit') || 100);
+      try {
+        const detail = loadTeamAccountPosts(db, {
+          selfOwnerName: viewerOwner,
+          handle,
+          range,
+          weekStart,
+          monthKey,
+          sort,
+          limit,
+          now,
+        });
+        if (!detail) return send(res, 404, { error: `找不到团队账号 @${handle.replace(/^@+/, '')}` });
+        return send(res, 200, { config: cfg, viewerOwner, ...detail }, 'application/json; charset=utf-8', {}, req);
+      } catch (error) {
+        return send(res, 400, { error: error.message });
+      }
     }
     if (url.pathname === '/api/team/health') {
       const cfg = readTeamConfig(dataDir);

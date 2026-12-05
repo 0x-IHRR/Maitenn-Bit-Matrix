@@ -1,7 +1,7 @@
 // 团队模式专属前端模块：总览 / 周六→周五周报 / 周月排行 / 团队名单（模板导入导出、筛选分页、编辑、批量操作）。
 (function () {
   function makeSlot() {
-    return { loadedKey: '', pendingKey: '', data: null, error: '' };
+    return { loadedKey: '', pendingKey: '', reqSeq: 0, data: null, error: '' };
   }
 
   const state = {
@@ -10,6 +10,19 @@
       weekly: makeSlot(),
       rankings: makeSlot(),
       accounts: makeSlot(),
+      member: makeSlot(),
+      accountPosts: makeSlot(),
+    },
+
+    drawer: {
+      open: false,
+      view: 'member', // 'member' | 'account'
+      owner: '',
+      handle: '',
+      range: 'this_week',
+      week: '',
+      month: '',
+      postSort: 'time', // 'time' | 'impressions'
     },
 
     overviewRange: 'this_week',
@@ -47,11 +60,15 @@
   };
 
   function invalidate() {
-    for (const slot of Object.values(state.slots)) {
+    for (const [name, slot] of Object.entries(state.slots)) {
       slot.loadedKey = '';
-      slot.pendingKey = '';
       slot.error = '';
+      // 保留正在打开的抽屉在途请求，避免探活轮询丢弃抽屉回包导致永久加载态
+      if (state.drawer.open && (name === 'member' || name === 'accountPosts')) continue;
+      slot.reqSeq += 1;
+      slot.pendingKey = '';
     }
+    if (state.drawer.open) syncDrawer();
   }
 
   function hasPendingProbe() {
@@ -59,16 +76,20 @@
     return rows.some(r => r.status === 'checking');
   }
 
-  // 统一数据加载器：失败回滚键并展示可重试错误，彻底避免永久卡在“正在加载…”或命中失败缓存
+  // 统一数据加载器：reqSeq 严格防 A->B->A 竞态，失败回滚键并展示可重试错误
   function loadSlot(name, key, url, rerender) {
     const slot = state.slots[name];
-    if (slot.loadedKey === key && slot.data) return slot;
+    if (slot.loadedKey === key && slot.data) {
+      slot.error = '';
+      return slot;
+    }
     if (slot.pendingKey === key) return slot;
+    const seq = ++slot.reqSeq;
     slot.pendingKey = key;
     slot.error = '';
     api(url)
       .then(data => {
-        if (slot.pendingKey !== key) return;
+        if (slot.reqSeq !== seq || slot.pendingKey !== key) return;
         slot.data = data;
         slot.loadedKey = key;
         slot.pendingKey = '';
@@ -76,7 +97,7 @@
         rerender();
       })
       .catch(err => {
-        if (slot.pendingKey !== key) return;
+        if (slot.reqSeq !== seq || slot.pendingKey !== key) return;
         slot.pendingKey = '';
         slot.error = err?.message || '加载失败';
         toast(`加载失败：${slot.error}`);
@@ -179,13 +200,48 @@
     return `/api/team/export.csv${qs ? `?${qs}` : ''}`;
   }
 
-  function accountLinkCell(a, extraBadge = '') {
+  function ctxDataAttrs(ctx = {}) {
+    const parts = [];
+    if (ctx.range) parts.push(`data-tm-ctx-range="${esc(ctx.range)}"`);
+    if (ctx.week) parts.push(`data-tm-ctx-week="${esc(ctx.week)}"`);
+    if (ctx.month) parts.push(`data-tm-ctx-month="${esc(ctx.month)}"`);
+    return parts.length ? ` ${parts.join(' ')}` : '';
+  }
+
+  function ownerLink(owner, ctx = {}, extraClass = '') {
+    const name = String(owner || '').trim();
+    if (!name) return '<span style="color:var(--t3)">–</span>';
+    return `<button type="button" class="tm-owner-link${extraClass ? ` ${extraClass}` : ''}" data-tm-open-member="${esc(name)}"${ctxDataAttrs(ctx)} title="点击右侧滑出成员详情">${esc(name)}<i>›</i></button>`;
+  }
+
+  function accountLinkCell(a, extraBadge = '', ctx = {}) {
     const title = esc(a.displayName || `@${a.handle}`);
-    const href = a.isPersonal ? `#/posts/${encodeURIComponent(a.handle)}` : `https://x.com/${encodeURIComponent(a.handle)}`;
-    const linkAttrs = a.isPersonal
-      ? `href="${href}" title="查看单号详情"`
-      : `href="${href}" target="_blank" rel="noopener noreferrer" title="打开 X 主页"`;
-    return `<a ${linkAttrs}><b>${title}</b></a><div class="fine">@${esc(a.handle)}${a.isPersonal ? ' · <span class="tm-tag self">个人矩阵</span>' : ''}${extraBadge}</div>`;
+    const xUrl = `https://x.com/${encodeURIComponent(a.handle)}`;
+    const ownerAttr = a.owner ? ` data-tm-acct-owner="${esc(a.owner)}"` : '';
+    return `<div class="tm-acct-cell"><button type="button" class="tm-acct-btn" data-tm-open-account="${esc(a.handle)}"${ownerAttr}${ctxDataAttrs(ctx)} title="点击查看该账号公开帖子与数据"><b>${title}</b></button><a class="tm-ext-a" href="${xUrl}" target="_blank" rel="noopener noreferrer" title="打开 X 主页">↗</a></div><div class="fine">@${esc(a.handle)}${a.isPersonal ? ' · <span class="tm-tag self">个人矩阵</span>' : ''}${extraBadge}</div>`;
+  }
+
+  function formatPostTime(isoStr) {
+    const ms = Date.parse(isoStr || '');
+    if (!Number.isFinite(ms)) return '时间未知';
+    const d = new Date(ms);
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Asia/Shanghai',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      weekday: 'short',
+      hourCycle: 'h23',
+    }).formatToParts(d);
+    const pick = (type) => parts.find(p => p.type === type)?.value || '';
+    const wkMap = { Mon: '周一', Tue: '周二', Wed: '周三', Thu: '周四', Fri: '周五', Sat: '周六', Sun: '周日' };
+    const wk = wkMap[pick('weekday')] || '';
+    return `${Number(pick('month'))}/${Number(pick('day'))}${wk ? ` ${wk}` : ''} ${pick('hour')}:${pick('minute')}`;
+  }
+
+  function postKindLabel(kind) {
+    return { original: '原创', quote: '引用', self_reply: '串推' }[kind] || '发帖';
   }
 
   const CHART_PALETTE = ['#4f46e5', '#0071e3', '#10b981', '#f59e0b', '#ec4899', '#06b6d4', '#8b5cf6', '#f97316'];
@@ -249,14 +305,14 @@
     return `M ${x1.toFixed(2)} ${y1.toFixed(2)} A ${r} ${r} 0 ${largeArc} 1 ${x2.toFixed(2)} ${y2.toFixed(2)}`;
   }
 
-  function renderTrendChart(trend) {
+  function renderTrendChart(trend, title = '组内日曝光与发帖走势') {
     const list = Array.isArray(trend) ? trend : [];
     const hasAnyPosts = list.some(d => (d.postsCount || 0) > 0);
     const hasAnyImp = list.some(d => d.impressions != null && d.impressions > 0);
     const missingImpOnly = hasAnyPosts && !hasAnyImp && list.some(d => (d.postsCount || 0) > 0 && d.impressions == null);
 
     if (!list.length || (!hasAnyPosts && !hasAnyImp)) {
-      return `<div class="panel tm-chart-card"><div class="ph"><h3>组内日曝光与发帖走势</h3></div><div class="empty" style="height:210px">当前窗口暂无发帖与曝光记录</div></div>`;
+      return `<div class="panel tm-chart-card"><div class="ph"><h3>${esc(title)}</h3></div><div class="empty" style="height:210px">当前窗口暂无发帖与曝光记录</div></div>`;
     }
 
     const rawMaxImp = Math.max(...list.map(d => (d.impressions != null && d.impressions > 0 ? d.impressions : 0)), 0);
@@ -336,7 +392,7 @@
 
     return `<div class="panel tm-chart-card">
       <div class="ph">
-        <h3>组内日曝光与发帖走势</h3>
+        <h3>${esc(title)}</h3>
         <span class="note tm-chart-leg">
           ${statusBadge}
           ${hasAnyImp ? '<span><i style="background:#4f46e5"></i>总曝光</span>' : ''}
@@ -432,7 +488,7 @@
     </div>`;
   }
 
-  function renderOwnerBarChart(byOwner, metric) {
+  function renderOwnerBarChart(byOwner, metric, ctx = {}) {
     const list = Array.isArray(byOwner) ? byOwner : [];
     const safeMetric = ['impressions', 'avgImpressions', 'followerGrowth', 'postsCount'].includes(metric) ? metric : 'impressions';
     const metricBtns = [
@@ -465,12 +521,12 @@
           ? `${val > 0 ? '+' : ''}${Number(val).toLocaleString('zh-CN')}`
           : (safeMetric === 'postsCount' ? `${Number(val).toLocaleString('zh-CN')} 帖` : compactNum(val)));
       const tip = [
-        `${r.owner} · #${idx + 1}`,
+        `${r.owner} · #${idx + 1}（点击查看成员详情）`,
         `总曝光：${r.impressions == null ? '未获取' : Number(r.impressions).toLocaleString('zh-CN')} · 单号均播：${r.avgImpressions == null ? '–' : Number(r.avgImpressions).toLocaleString('zh-CN')}`,
         `净涨粉：${r.followerGrowth == null ? '未获取' : (r.followerGrowth > 0 ? '+' : '') + Number(r.followerGrowth).toLocaleString('zh-CN')} · 发帖：${Number(r.postsCount || 0).toLocaleString('zh-CN')} 帖`,
         `在管账号：${r.totalAccounts} 个（正常 ${r.activeCount} / 养号 ${r.warmingCount} / 冻结 ${r.frozenCount}）`,
       ].join('\n');
-      return `<div class="tm-hbar-row" data-tip="${esc(tip)}">
+      return `<div class="tm-hbar-row clickable" data-tm-open-member="${esc(r.owner)}"${ctxDataAttrs(ctx)} data-tip="${esc(tip)}">
         <div class="tm-hbar-hd">
           <span class="tm-hbar-name"><i class="tm-rk-dot ${idx < 3 ? `top${idx + 1}` : ''}">${idx + 1}</i><b>${esc(r.owner)}</b><small>${r.totalAccounts}号${r.frozenCount ? ` · 冻${r.frozenCount}` : ''}</small></span>
           <span class="tm-hbar-val" style="${isNeg ? 'color:var(--crit)' : ''}"><b>${esc(valText)}</b><small>${esc(share)}</small></span>
@@ -488,7 +544,7 @@
     </div>`;
   }
 
-  function renderHealthChart(summary, byOwner) {
+  function renderHealthChart(summary, byOwner, ctx = {}) {
     const s = summary || {};
     const total = s.totalAccounts || 0;
     const active = s.activeCount || 0;
@@ -525,11 +581,11 @@
         const oColors = ['#16a34a', '#0a66d1', '#f59e0b', '#dc2626'];
         const oWidths = allocateRoundedPcts(oCounts, t, 2);
         const parts = oCounts.map((c, idx) => (c > 0 ? `<i style="width:${oWidths[idx].toFixed(2)}%;background:${oColors[idx]}"></i>` : '')).join('');
-        const tip = `${o.owner}（共 ${o.totalAccounts} 个号）\n正常 ${o.activeCount} · 养号 ${o.warmingCount} · 异常 ${o.abnormalCount} · 冻结 ${o.frozenCount}（冻结率 ${o.frozenRate}%）`;
+        const tip = `${o.owner}（共 ${o.totalAccounts} 个号 · 点击看详情）\n正常 ${o.activeCount} · 养号 ${o.warmingCount} · 异常 ${o.abnormalCount} · 冻结 ${o.frozenCount}（冻结率 ${o.frozenRate}%）`;
         const riskTag = o.frozenCount > 0
           ? `<span style="color:var(--crit);font-weight:600">冻 ${o.frozenCount}</span>`
           : (o.abnormalCount > 0 ? `<span style="color:var(--warn);font-weight:600">异 ${o.abnormalCount}</span>` : `<span style="color:var(--good)">全健康</span>`);
-        return `<div class="tm-hl-owner" data-tip="${esc(tip)}">
+        return `<div class="tm-hl-owner clickable" data-tm-open-member="${esc(o.owner)}"${ctxDataAttrs(ctx)} data-tip="${esc(tip)}">
           <span class="tm-hlo-name">${esc(o.owner)}</span>
           <div class="tm-hlo-bar">${parts}</div>
           <span class="tm-hlo-stat">${riskTag} · ${o.totalAccounts}号</span>
@@ -550,7 +606,7 @@
     </div>`;
   }
 
-  function renderPodium(d) {
+  function renderPodium(d, ctx = {}) {
     const tab = state.rankTab;
     const sourceList = tab === 'account'
       ? (d.accountRanking || [])
@@ -567,7 +623,9 @@
       const pedestalTag = pos === 1 ? 'CHAMPION' : (pos === 2 ? '2ND' : '3RD');
       let titleHtml = '';
       let subHtml = '';
+      let cardAction = '';
       if (tab === 'account') {
+        cardAction = ` data-tm-open-account="${esc(r.handle)}" data-tm-acct-owner="${esc(r.owner || '')}"${ctxDataAttrs(ctx)}`;
         titleHtml = `<div class="tm-pod-name">${esc(r.displayName || `@${r.handle}`)}</div>
           <div class="tm-pod-meta">@${esc(r.handle)} · ${esc(r.owner)} · ${esc(r.accountType)}</div>`;
         subHtml = `<span>发帖 ${fmt(r.postsCount)}</span><span>涨粉 ${r.followerGrowth == null ? '未获取' : sgn(r.followerGrowth)}</span>`;
@@ -576,12 +634,13 @@
           <div class="tm-pod-meta">赛道共 ${fmt(r.totalAccounts)} 个号 · 冻结率 ${r.frozenRate ?? 0}%</div>`;
         subHtml = `<span>发布 ${fmt(r.postsCount)}</span><span>均播 ${r.avgImpressions == null ? '–' : esc(compactNum(r.avgImpressions))}</span><span>涨粉 ${r.followerGrowth == null ? '未获取' : sgn(r.followerGrowth)}</span>`;
       } else {
+        cardAction = ` data-tm-open-member="${esc(r.owner)}"${ctxDataAttrs(ctx)}`;
         titleHtml = `<div class="tm-pod-name">${esc(r.owner)}</div>
-          <div class="tm-pod-meta">在管 ${fmt(r.totalAccounts)} 号（正常 ${fmt(r.activeCount)} / 冻 ${fmt(r.frozenCount)}）</div>`;
+          <div class="tm-pod-meta">在管 ${fmt(r.totalAccounts)} 号（正常 ${fmt(r.activeCount)} / 冻 ${fmt(r.frozenCount)}）· 点看详情 ›</div>`;
         subHtml = `<span>发布 ${fmt(r.postsCount)}</span><span>均播 ${r.avgImpressions == null ? '–' : esc(compactNum(r.avgImpressions))}</span><span>涨粉 ${r.followerGrowth == null ? '未获取' : sgn(r.followerGrowth)}</span>`;
       }
       return `<div class="tm-pod-slot slot-${pos}">
-        <div class="tm-pod-card pod-${pos}">
+        <div class="tm-pod-card pod-${pos}${cardAction ? ' clickable' : ''}"${cardAction}>
           <div class="tm-pod-top">
             <span class="tm-rank-badge">${isChamp ? crownSvg : ''}${medalLabel}</span>
             ${rankDeltaBadge(r.rankDelta, r.prevRank)}
@@ -604,6 +663,409 @@
       : (top3.length === 2 ? [buildCard(top3[1], 2), buildCard(top3[0], 1)] : [buildCard(top3[0], 1)]);
 
     return `<div class="tm-podium-stage count-${top3.length}">${arranged.join('')}</div>`;
+  }
+
+  // 右侧可滚动宽抽屉：成员详情（第一层）<-> 单账号公开帖子流水（第二层）
+  function drawerRangeQuery(dr) {
+    const qs = new URLSearchParams();
+    if (dr.week) qs.set('week', dr.week);
+    else if (dr.month) qs.set('month', dr.month);
+    else qs.set('range', dr.range || 'this_week');
+    return qs;
+  }
+
+  function renderDrawerRangeBar(dr, winLabel) {
+    const activeRange = (!dr.week && !dr.month) ? (dr.range || 'this_week') : '';
+    const tabs = [
+      ['this_week', '本周'],
+      ['last_week', '上周'],
+      ['30d', '近30天'],
+      ['this_month', '本月'],
+    ].map(([k, lab]) => `<button type="button" class="ct ${activeRange === k ? 'on' : ''}" data-tm-dr-range="${k}">${lab}</button>`).join('');
+    return `<div class="tm-drawer-subbar">
+      <div class="ctabs" style="margin:0">${tabs}</div>
+      ${winLabel ? `<span class="mpill">${esc(winLabel)}</span>` : ''}
+    </div>`;
+  }
+
+  function renderMemberDrawerBody(d, dr) {
+    const s = d.summary || {};
+    const ctx = { range: dr.range, week: dr.week, month: dr.month };
+    const kpiGrid = `<div class="tm-dr-kpis">
+      <div class="panel tile accent-blue">
+        <div class="lab">在管账号（正常 / 冻结）</div>
+        <div class="val">${fmt(s.totalAccounts)}</div>
+        <div class="dl">正常 ${fmt(s.activeCount)} · 养号 ${fmt(s.warmingCount)} · 冻结 ${fmt(s.frozenCount)}（${s.frozenRate ?? 0}%）${s.abnormalCount ? ` · 异常 ${fmt(s.abnormalCount)}` : ''}</div>
+      </div>
+      <div class="panel tile accent-amber">
+        <div class="lab">窗口总曝光</div>
+        <div class="val">${s.impressions == null ? '未获取' : fmt(s.impressions)}</div>
+        <div class="dl">${momChip(s.mom?.impressions) || '上期无对照'} · 单号均播 ${s.avgImpressions == null ? '–' : fmt(s.avgImpressions)}</div>
+      </div>
+      <div class="panel tile accent-green">
+        <div class="lab">窗口净涨粉</div>
+        <div class="val">${s.followerGrowth == null ? '未获取' : sgn(s.followerGrowth)}</div>
+        <div class="dl">${momChip(s.mom?.followerGrowth) || '上期无对照'} · 累计粉丝 ${s.totalFollowers == null ? '–' : fmt(s.totalFollowers)}</div>
+      </div>
+      <div class="panel tile accent-indigo">
+        <div class="lab">窗口发布条数</div>
+        <div class="val">${fmt(s.postsCount)}</div>
+        <div class="dl">${momChip(s.mom?.postsCount) || '上期无对照'} · 单号均发 ${s.avgPosts ?? 0} 帖</div>
+      </div>
+    </div>`;
+
+    // 健康分段条 + 冻结/异常原因清单
+    const total = s.totalAccounts || 0;
+    const active = s.activeCount || 0;
+    const warming = s.warmingCount || 0;
+    const frozen = s.frozenCount || 0;
+    const abnormalOnly = Math.max(0, total - active - warming - frozen);
+    const segs = [
+      { label: '正常', count: active, color: '#16a34a' },
+      { label: '养号', count: warming, color: '#0a66d1' },
+      { label: '异常', count: abnormalOnly, color: '#f59e0b' },
+      { label: '冻结', count: frozen, color: '#dc2626' },
+    ];
+    const segPcts = allocateRoundedPcts(segs.map(x => x.count), total, 1);
+    const segWidths = allocateRoundedPcts(segs.map(x => x.count), total, 2);
+    const issueAccounts = (d.accounts || []).filter(a => a.isFrozen || a.isAbnormal);
+    const issueList = total === 0
+      ? '<div class="fine" style="margin:6px 0 0">当前统计周期暂无在管账号。</div>'
+      : (issueAccounts.length
+        ? `<div class="tm-dr-issues">${issueAccounts.map(a => `<div class="tm-dr-issue">
+            <button type="button" class="tm-acct-btn" data-tm-open-account="${esc(a.handle)}" data-tm-acct-owner="${esc(d.owner)}"${ctxDataAttrs(ctx)}><b>${esc(a.displayName || `@${a.handle}`)}</b></button>
+            ${healthChip(a)}
+            <span class="fine" style="margin:0">${esc((a.healthReasons || []).join(' · ') || a.statusDetail || a.healthLabel)}</span>
+          </div>`).join('')}</div>`
+        : '<div class="fine" style="margin:6px 0 0;color:var(--good)">名下全部账号当前无冻结或异常预警。</div>');
+
+    const healthCard = `<div class="panel">
+      <div class="ph"><h3>账号健康状态</h3><span class="note">正常率 ${s.activeRate ?? 0}% · 冻结率 ${s.frozenRate ?? 0}%</span></div>
+      ${total > 0 ? `<div class="tm-seg-bar">${segs.map((x, i) => (x.count > 0 ? `<i style="width:${segWidths[i].toFixed(2)}%;background:${x.color}" data-tip="${esc(`${x.label}：${x.count} 个（${segPcts[i].toFixed(1)}%）`)}"></i>` : '')).join('')}</div>` : ''}
+      <div class="tm-health-leg" style="margin-bottom:8px;padding-bottom:8px">${segs.map((x, i) => `<div class="tm-hl-item"><i style="background:${x.color}"></i><span>${esc(x.label)}</span><b>${x.count}</b><small>${segPcts[i].toFixed(1)}%</small></div>`).join('')}</div>
+      ${issueList}
+    </div>`;
+
+    const topPostsHtml = (d.topPosts || []).length
+      ? `<div class="tm-post-list">${(d.topPosts || []).map((p, idx) => {
+        const postHref = safeUrl(p.url);
+        const bodyText = String(p.text || '').trim();
+        return `<div class="tm-post-item">
+          <div class="tm-post-hd">
+            <span class="tm-rk-dot ${idx < 3 ? `top${idx + 1}` : ''}">${idx + 1}</span>
+            <button type="button" class="tm-acct-btn" data-tm-open-account="${esc(p.handle)}" data-tm-acct-owner="${esc(d.owner)}"${ctxDataAttrs(ctx)}><b>${esc(p.displayName)}</b></button>
+            ${Editorial.groupPill(p.accountType)}
+            <span class="tm-post-time">${esc(formatPostTime(p.createdAt))}</span>
+            ${postHref ? `<a class="tm-ext-a" href="${postHref}" target="_blank" rel="noopener noreferrer" title="打开 X 原帖">原帖 ↗</a>` : ''}
+          </div>
+          <div class="tm-post-txt">${esc(bodyText ? bodyText.slice(0, 140) : '（无正文）')}${bodyText.length > 140 ? '…' : ''}</div>
+          <div class="tm-post-stats">
+            <span class="imp">曝光 <b>${p.impressions == null ? '未获取' : Number(p.impressions).toLocaleString('zh-CN')}</b></span>
+            <span>赞 <b>${p.likes == null ? '–' : Number(p.likes).toLocaleString('zh-CN')}</b></span>
+            <span>转 <b>${p.reposts == null ? '–' : Number(p.reposts).toLocaleString('zh-CN')}</b></span>
+            <span>评 <b>${p.replies == null ? '–' : Number(p.replies).toLocaleString('zh-CN')}</b></span>
+            <span>藏 <b>${p.bookmarks == null ? '–' : Number(p.bookmarks).toLocaleString('zh-CN')}</b></span>
+          </div>
+        </div>`;
+      }).join('')}</div>`
+      : '<div class="empty" style="height:86px">当前周期暂无公开帖子记录</div>';
+
+    const acctRows = (d.accounts || []).map(a => `<tr>
+      <td>${accountLinkCell(a, '', ctx)}</td>
+      <td>${Editorial.groupPill(a.accountType)}</td>
+      <td>${healthChip(a)}</td>
+      <td class="n">${numText(a.followers)}<div class="fine">${growthHtml(a.followerGrowth)}</div></td>
+      <td class="n">${fmt(a.postsCount)}</td>
+      <td class="n"><b>${numText(a.impressions, '未获取')}</b>${momChip(a.mom?.impressions)}</td>
+    </tr>`).join('') || '<tr><td colspan="6"><div class="empty" style="height:90px">当前周期暂无在管账号</div></td></tr>';
+
+    return `${d.windowNote ? `<div class="tm-dr-note">${esc(d.windowNote)}</div>` : ''}
+      ${kpiGrid}
+      <div class="tm-dr-stack">
+        ${renderTrendChart(d.dailyTrend, `${d.owner} · 日曝光与发帖走势`)}
+        ${renderTypeDonut(d.byAccountType, s.impressions)}
+        ${healthCard}
+        <div class="panel">
+          <div class="ph"><h3>窗口最高曝光 Top 5 帖</h3><span class="note">点击账号可查看该号全部公开帖子流水</span></div>
+          ${topPostsHtml}
+        </div>
+        <div class="panel">
+          <div class="ph"><h3>名下账号明细（${(d.accounts || []).length}）</h3><span class="note">点击账号名查看每日发帖时间与公开指标</span></div>
+          <div class="tw"><table><thead><tr><th>账号</th><th>赛道</th><th>状态</th><th class="n">粉丝 / 涨粉</th><th class="n">发帖</th><th class="n">曝光 (环比)</th></tr></thead><tbody>${acctRows}</tbody></table></div>
+        </div>
+      </div>`;
+  }
+
+  function renderAccountDrawerBody(d, dr) {
+    const a = d.account || {};
+    const avgPerPost = a.postsCount > 0 && a.impressions != null ? Math.round(a.impressions / a.postsCount) : null;
+    const kpiGrid = `<div class="tm-dr-kpis">
+      <div class="panel tile accent-blue">
+        <div class="lab">当前粉丝 / 周期涨粉</div>
+        <div class="val">${a.followers == null ? '未获取' : fmt(a.followers)}</div>
+        <div class="dl">涨粉 ${a.followerGrowth == null ? '未获取' : sgn(a.followerGrowth)} · 归属 ${esc(a.owner || '–')}</div>
+      </div>
+      <div class="panel tile accent-amber">
+        <div class="lab">窗口总曝光</div>
+        <div class="val">${a.impressions == null ? '未获取' : fmt(a.impressions)}</div>
+        <div class="dl">单帖均播 ${avgPerPost == null ? '–' : fmt(avgPerPost)}</div>
+      </div>
+      <div class="panel tile accent-indigo">
+        <div class="lab">窗口发布条数</div>
+        <div class="val">${fmt(a.postsCount)}</div>
+        <div class="dl">状态：${esc(a.healthLabel || '–')}${a.addedAt ? ` · 入组 ${esc(a.addedAt)}` : ''}</div>
+      </div>
+      <div class="panel tile accent-green">
+        <div class="lab">公开互动汇总</div>
+        <div class="tm-mini-stats">
+          <span>赞 <b>${a.likes == null ? '–' : fmt(a.likes)}</b></span>
+          <span>转 <b>${a.reposts == null ? '–' : fmt(a.reposts)}</b></span>
+          <span>评 <b>${a.replies == null ? '–' : fmt(a.replies)}</b></span>
+          <span>藏 <b>${a.bookmarks == null ? '–' : fmt(a.bookmarks)}</b></span>
+        </div>
+      </div>
+    </div>`;
+
+    const issueNote = (a.isFrozen || a.isAbnormal)
+      ? `<div class="tm-dr-note ${a.isFrozen ? 'crit' : 'warn'}">账号状态提示：${esc((a.healthReasons || []).join(' · ') || a.statusDetail || a.healthLabel)}</div>`
+      : '';
+
+    const rawPosts = Array.isArray(d.posts) ? d.posts : [];
+    const sortBtns = `<div class="seg-mini">
+      <button type="button" class="${dr.postSort !== 'impressions' ? 'on' : ''}" data-tm-dr-psort="time">按发布时间</button>
+      <button type="button" class="${dr.postSort === 'impressions' ? 'on' : ''}" data-tm-dr-psort="impressions">按曝光最高</button>
+    </div>`;
+
+    const feedHtml = rawPosts.length
+      ? `<div class="tm-post-list">${rawPosts.map(p => {
+        const postHref = safeUrl(p.url);
+        const bodyText = String(p.text || '').trim();
+        return `<div class="tm-post-item">
+          <div class="tm-post-hd">
+            <span class="tm-post-time strong">${esc(formatPostTime(p.createdAt))}</span>
+            <span class="b-tag">${esc(postKindLabel(p.kind))}</span>
+            <span style="margin-left:auto;display:inline-flex;align-items:center;gap:10px">
+              ${a.isPersonal ? `<a class="tm-ext-a" href="#/post/${encodeURIComponent(p.postId)}" title="查看个人版单帖采样曲线">采样曲线</a>` : ''}
+              ${postHref ? `<a class="tm-ext-a" href="${postHref}" target="_blank" rel="noopener noreferrer">去 X 看原帖 ↗</a>` : ''}
+            </span>
+          </div>
+          <div class="tm-post-txt full">${esc(bodyText || '（无正文）')}</div>
+          <div class="tm-post-stats">
+            <span class="imp">曝光 <b>${p.impressions == null ? '未获取' : Number(p.impressions).toLocaleString('zh-CN')}</b></span>
+            <span>赞 <b>${p.likes == null ? '–' : Number(p.likes).toLocaleString('zh-CN')}</b></span>
+            <span>转 <b>${p.reposts == null ? '–' : Number(p.reposts).toLocaleString('zh-CN')}</b></span>
+            <span>评 <b>${p.replies == null ? '–' : Number(p.replies).toLocaleString('zh-CN')}</b></span>
+            <span>藏 <b>${p.bookmarks == null ? '–' : Number(p.bookmarks).toLocaleString('zh-CN')}</b></span>
+          </div>
+        </div>`;
+      }).join('')}</div>`
+      : '<div class="empty" style="height:140px">该账号在此时间窗口内暂无公开发帖记录</div>';
+
+    const countNote = d.truncated
+      ? `${rawPosts.length} / 共 ${d.totalPosts} 帖 · 已按${dr.postSort === 'impressions' ? '曝光最高' : '最新发布'}截取前 ${rawPosts.length} 条`
+      : `${rawPosts.length} 帖`;
+
+    return `${d.windowNote ? `<div class="tm-dr-note">${esc(d.windowNote)}</div>` : ''}
+      ${issueNote}
+      ${kpiGrid}
+      <div class="panel" style="margin-top:14px">
+        <div class="ph">
+          <h3>公开帖子流水（${esc(countNote)}）</h3>
+          <div class="note">${sortBtns}</div>
+        </div>
+        ${feedHtml}
+      </div>`;
+  }
+
+  function renderDrawerParts() {
+    const dr = state.drawer;
+    if (!dr.open) return { head: '', body: '', ariaLabel: '详情抽屉' };
+
+    if (dr.view === 'account') {
+      const qs = drawerRangeQuery(dr);
+      qs.set('handle', dr.handle);
+      qs.set('sort', dr.postSort === 'impressions' ? 'impressions' : 'time');
+      const k = `acct|${dr.handle}|${qs.toString()}`;
+      const slot = loadSlot('accountPosts', k, `/api/team/account-posts?${qs.toString()}`, () => syncDrawer());
+      const d = slot.loadedKey === k ? slot.data : null;
+      const acct = d?.account || {};
+      const backOwner = acct.owner || dr.owner || '';
+      const xUrl = `https://x.com/${encodeURIComponent(dr.handle)}`;
+      const titleText = acct.displayName || `@${dr.handle}`;
+
+      const head = `<div class="tm-drawer-hd-top">
+          <div class="tm-drawer-title-wrap">
+            ${backOwner ? `<button type="button" class="btn tm-back-btn" data-tm-dr-back="${esc(backOwner)}">← 返回 ${esc(backOwner)}</button>` : ''}
+            <div class="tm-drawer-title-row">
+              <h3>${esc(titleText)}</h3>
+              <span class="fine" style="margin:0">@${esc(dr.handle)}</span>
+              ${acct.accountType ? Editorial.groupPill(acct.accountType) : ''}
+              ${d ? healthChip(acct) : ''}
+            </div>
+          </div>
+          <div class="tm-drawer-hd-actions">
+            <a class="btn" href="${xUrl}" target="_blank" rel="noopener noreferrer" style="padding:5px 10px;font-size:12px">X 主页 ↗</a>
+            <button type="button" class="tm-drawer-close" data-tm-dr-close="1" aria-label="关闭抽屉">✕</button>
+          </div>
+        </div>
+        ${renderDrawerRangeBar(dr, d?.window?.fullLabel || '')}`;
+
+      const body = d
+        ? renderAccountDrawerBody(d, dr)
+        : renderSlotFallback(slot, 'accountPosts', `正在加载 @${dr.handle} 的公开帖子…`);
+
+      return { head, body, ariaLabel: '账号公开数据与帖子详情' };
+    }
+
+    const qs = drawerRangeQuery(dr);
+    qs.set('owner', dr.owner);
+    const k = `member|${dr.owner}|${qs.toString()}`;
+    const slot = loadSlot('member', k, `/api/team/member?${qs.toString()}`, () => syncDrawer());
+    const d = slot.loadedKey === k ? slot.data : null;
+
+    const owners = d?.availableOwners || [dr.owner].filter(Boolean);
+    const ownerSelect = owners.length > 1
+      ? `<select class="tm-sel tm-dr-owner-sel" id="tm-md-owner" aria-label="切换成员">${owners.map(o => `<option value="${esc(o)}" ${o === dr.owner ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>`
+      : '';
+    const badges = [
+      d?.rank != null ? `<span class="mpill ok">全组 #${d.rank} / ${d.totalOwners}</span>` : '',
+      d?.impressionsSharePct != null ? `<span class="mpill">曝光占全组 ${d.impressionsSharePct}%</span>` : '',
+    ].filter(Boolean).join('');
+
+    const head = `<div class="tm-drawer-hd-top">
+        <div class="tm-drawer-title-wrap">
+          <div class="tm-drawer-title-row">
+            <h3>${esc(dr.owner)}</h3>
+            ${badges}
+          </div>
+        </div>
+        <div class="tm-drawer-hd-actions">
+          ${ownerSelect}
+          <button type="button" class="tm-drawer-close" data-tm-dr-close="1" aria-label="关闭抽屉">✕</button>
+        </div>
+      </div>
+      ${renderDrawerRangeBar(dr, d?.window?.fullLabel || '')}`;
+
+    const body = d
+      ? renderMemberDrawerBody(d, dr)
+      : renderSlotFallback(slot, 'member', `正在加载 ${dr.owner} 的详细数据…`);
+
+    return { head, body, ariaLabel: '成员详情' };
+  }
+
+  function ensureDrawerRoot() {
+    let root = document.getElementById?.('tm-drawer-root');
+    if (!root && document.createElement && document.body?.append) {
+      root = document.createElement('div');
+      root.id = 'tm-drawer-root';
+      root.className = 'tm-drawer-root';
+      // 持久外壳只创建一次，保留真实 CSS 右滑入场/滑出过渡动画
+      root.innerHTML = `<div class="tm-drawer-mask" data-tm-dr-close="1"></div>
+        <aside class="tm-drawer" role="dialog" aria-modal="true" aria-label="成员详情">
+          <div class="tm-drawer-hd"></div>
+          <div class="tm-drawer-body"></div>
+        </aside>`;
+      document.body.append(root);
+    }
+    return root;
+  }
+
+  function hideGlobalTip() {
+    const tipEl = document.getElementById?.('tip');
+    if (tipEl?.style) tipEl.style.display = 'none';
+  }
+
+  function syncDrawer({ resetScroll = false, opening = false } = {}) {
+    const root = ensureDrawerRoot();
+    if (!root) return '';
+    const hdEl = root.querySelector?.('.tm-drawer-hd');
+    const bodyEl = root.querySelector?.('.tm-drawer-body');
+    const asideEl = root.querySelector?.('.tm-drawer');
+    const prevScroll = (!resetScroll && bodyEl) ? bodyEl.scrollTop : 0;
+
+    if (state.drawer.open) {
+      const { head, body, ariaLabel } = renderDrawerParts();
+      if (asideEl?.setAttribute) asideEl.setAttribute('aria-label', ariaLabel);
+      if (hdEl && bodyEl) {
+        hdEl.innerHTML = head;
+        bodyEl.innerHTML = body;
+      } else {
+        // 兼容轻量测试沙盒未实现子元素 querySelector 的场景
+        root.innerHTML = `<div class="tm-drawer-mask" data-tm-dr-close="1"></div><aside class="tm-drawer"><div class="tm-drawer-hd">${head}</div><div class="tm-drawer-body">${body}</div></aside>`;
+      }
+      if (bodyEl) bodyEl.scrollTop = resetScroll ? 0 : prevScroll;
+      if (document.body?.style) document.body.style.overflow = 'hidden';
+      if (root.classList) {
+        if (opening && typeof requestAnimationFrame === 'function') {
+          requestAnimationFrame(() => {
+            if (state.drawer.open) root.classList.toggle('open', true);
+          });
+        } else {
+          root.classList.toggle('open', true);
+        }
+      }
+      return `${head}${body}`;
+    }
+
+    if (root.classList) root.classList.toggle('open', false);
+    if (document.body?.style) document.body.style.overflow = '';
+    hideGlobalTip();
+    return '';
+  }
+
+  function applyDrawerWindow(opts = {}) {
+    if (opts.week) {
+      state.drawer.week = opts.week;
+      state.drawer.month = '';
+    } else if (opts.month) {
+      state.drawer.month = opts.month;
+      state.drawer.week = '';
+    } else {
+      state.drawer.range = opts.range || state.drawer.range || 'this_week';
+      state.drawer.week = '';
+      state.drawer.month = '';
+    }
+  }
+
+  function openMemberDrawer(owner, opts = {}) {
+    const name = String(owner || '').trim();
+    if (!name) return;
+    const wasClosed = !state.drawer.open;
+    state.drawer.open = true;
+    state.drawer.view = 'member';
+    state.drawer.owner = name;
+    state.drawer.handle = '';
+    applyDrawerWindow(opts);
+    syncDrawer({ resetScroll: true, opening: wasClosed });
+  }
+
+  function openAccountDrawer(handle, opts = {}) {
+    const clean = String(handle || '').trim().replace(/^@+/, '');
+    if (!clean) return;
+    const wasClosed = !state.drawer.open;
+    state.drawer.open = true;
+    state.drawer.view = 'account';
+    state.drawer.handle = clean;
+    state.drawer.owner = opts.owner ? String(opts.owner).trim() : '';
+    applyDrawerWindow(opts);
+    syncDrawer({ resetScroll: true, opening: wasClosed });
+  }
+
+  function closeDrawer() {
+    if (!state.drawer.open) return;
+    state.drawer.open = false;
+    state.drawer.owner = '';
+    state.drawer.handle = '';
+    // 作废在途抽屉请求，避免关闭后慢请求失败仍弹 toast
+    for (const key of ['member', 'accountPosts']) {
+      state.slots[key].reqSeq += 1;
+      state.slots[key].pendingKey = '';
+    }
+    syncDrawer();
+  }
+
+  function isDrawerOpen() {
+    return Boolean(state.drawer.open);
   }
 
   function renderOverview(S, rerender) {
@@ -643,10 +1105,11 @@
       ['account', `单账号明细（${(d.accounts || []).length}）`],
     ].map(([k, lab]) => `<button type="button" class="ct ${state.overviewTab === k ? 'on' : ''}" data-tm-ov-tab="${k}">${lab}</button>`).join('');
 
+    const ovCtx = { range: state.overviewRange };
     let tableHtml = '';
     if (state.overviewTab === 'owner') {
       const rows = (d.byOwner || []).map(r => `<tr>
-        <td><b>${esc(r.owner)}</b></td>
+        <td>${ownerLink(r.owner, ovCtx)}</td>
         <td class="n">${fmt(r.totalAccounts)}</td>
         <td class="n">${fmt(r.activeCount)}</td>
         <td class="n">${fmt(r.warmingCount)}</td>
@@ -707,8 +1170,8 @@
         <span class="fine" style="margin:0">匹配 ${filtered.length} 个号</span>
       </div></div>`;
       const rows = filtered.slice(0, 200).map(a => `<tr>
-        <td>${accountLinkCell(a)}</td>
-        <td>${esc(a.owner)}</td>
+        <td>${accountLinkCell(a, '', ovCtx)}</td>
+        <td>${ownerLink(a.owner, ovCtx)}</td>
         <td>${Editorial.groupPill(a.accountType)}</td>
         <td>${healthChip(a)}</td>
         <td class="n">${numText(a.followers)}</td>
@@ -723,8 +1186,8 @@
     const chartsGrid = `<div class="tm-charts-grid">
       ${renderTrendChart(d.dailyTrend)}
       ${renderTypeDonut(d.byAccountType, s.impressions)}
-      ${renderOwnerBarChart(d.byOwner, state.overviewChartMetric)}
-      ${renderHealthChart(s, d.byOwner)}
+      ${renderOwnerBarChart(d.byOwner, state.overviewChartMetric, ovCtx)}
+      ${renderHealthChart(s, d.byOwner, ovCtx)}
     </div>`;
 
     return `<div class="tm-bar">
@@ -797,10 +1260,11 @@
       ['account', `单账号周明细（${(d.accounts || []).length}）`],
     ].map(([k2, lab]) => `<button type="button" class="ct ${state.weeklyTab === k2 ? 'on' : ''}" data-tm-wk-tab="${k2}">${lab}</button>`).join('');
 
+    const wkCtx = d.window?.from ? { week: d.window.from } : { range: 'last_week' };
     let tbl = '';
     if (state.weeklyTab === 'owner') {
       const rows = (d.byOwner || []).map(r => `<tr>
-        <td><b>${esc(r.owner)}</b></td>
+        <td>${ownerLink(r.owner, wkCtx)}</td>
         <td class="n">${fmt(r.totalAccounts)} / <span style="color:var(--good)">${fmt(r.activeCount)}</span> / <span style="color:${r.frozenCount ? 'var(--crit)' : 'var(--t3)'}">${fmt(r.frozenCount)}</span></td>
         <td class="n">${r.newAccounts ? `<b style="color:var(--info)">+${fmt(r.newAccounts)}</b>` : '0'}</td>
         <td class="n">${fmt(r.postsCount)}${momChip(r.mom?.postsCount)}</td>
@@ -834,8 +1298,8 @@
         <span class="fine" style="margin:0">匹配 ${filtered.length} 个号</span>
       </div></div>`;
       const rows = filtered.slice(0, 200).map(a => `<tr>
-        <td>${accountLinkCell(a, a.isNewInWindow ? ' · <span class="tm-tag self">本周新增</span>' : '')}</td>
-        <td>${esc(a.owner)}</td>
+        <td>${accountLinkCell(a, a.isNewInWindow ? ' · <span class="tm-tag self">本周新增</span>' : '', wkCtx)}</td>
+        <td>${ownerLink(a.owner, wkCtx)}</td>
         <td>${Editorial.groupPill(a.accountType)}</td>
         <td>${healthChip(a)}</td>
         <td class="n">${fmt(a.postsCount)}${momChip(a.mom?.postsCount)}</td>
@@ -888,7 +1352,10 @@
 
     const opts = (d.periodOptions || []).map(p => `<option value="${esc(p.key)}" ${p.key === d.window?.key ? 'selected' : ''}>${esc(p.label)}${p.tag ? ` · ${esc(p.tag)}` : ''}</option>`).join('');
 
-    const podium = renderPodium(d);
+    const rkCtx = d.periodKind === 'month'
+      ? (d.window?.key ? { month: d.window.key } : { range: 'this_month' })
+      : (d.window?.from ? { week: d.window.from } : { range: 'last_week' });
+    const podium = renderPodium(d, rkCtx);
 
     const boardTabs = [
       ['owner', `人员排名（${(d.ownerRanking || []).length}）`],
@@ -900,7 +1367,7 @@
     if (state.rankTab === 'owner') {
       const rows = (d.ownerRanking || []).map(r => `<tr>
         <td><b>#${r.rank}</b> ${rankDeltaBadge(r.rankDelta, r.prevRank)}</td>
-        <td><b>${esc(r.owner)}</b></td>
+        <td>${ownerLink(r.owner, rkCtx)}</td>
         <td class="n">${fmt(r.totalAccounts)}（正常 ${fmt(r.activeCount)} / 冻 ${fmt(r.frozenCount)}）</td>
         <td class="n"><b>${numText(r.impressions, '未获取')}</b></td>
         <td class="n">${numText(r.avgImpressions)}</td>
@@ -921,8 +1388,8 @@
       </div>`;
       const rows = (d.accountRanking || []).slice(0, 100).map(a => `<tr>
         <td><b>#${a.rank}</b> ${rankDeltaBadge(a.rankDelta, a.prevRank)}</td>
-        <td>${accountLinkCell(a)}</td>
-        <td>${esc(a.owner)}</td>
+        <td>${accountLinkCell(a, '', rkCtx)}</td>
+        <td>${ownerLink(a.owner, rkCtx)}</td>
         <td>${Editorial.groupPill(a.accountType)}</td>
         <td>${healthChip(a)}</td>
         <td class="n"><b>${numText(a.impressions, '未获取')}</b></td>
@@ -1077,10 +1544,16 @@
     const tbody = pageRows.map(r => {
       const checked = state.acctSelected.has(r.handle);
       const tagsHtml = (r.tags || []).map(t => `<span class="tm-tag">${esc(t)}</span>`).join('');
+      const isRemoved = r.status === 'removed';
+      const xUrl = `https://x.com/${encodeURIComponent(r.handle)}`;
+      const acctCell = isRemoved
+        ? `<div class="tm-acct-cell"><b>${esc(r.displayName || `@${r.handle}`)}</b><a class="tm-ext-a" href="${xUrl}" target="_blank" rel="noopener noreferrer" title="打开 X 主页">↗</a></div><div class="fine">@${esc(r.handle)} · 已移出归档</div>`
+        : accountLinkCell(r, '', { range: 'this_week' });
+      const ownerCell = isRemoved ? `<span style="color:var(--t2)">${esc(r.owner)}</span>` : ownerLink(r.owner, { range: 'this_week' });
       const mainRow = `<tr>
         <td style="width:32px"><input type="checkbox" data-tm-sel="${esc(r.handle)}" ${checked ? 'checked' : ''}></td>
-        <td>${accountLinkCell(r)}</td>
-        <td><b>${esc(r.owner)}</b></td>
+        <td>${acctCell}</td>
+        <td>${ownerCell}</td>
         <td>${Editorial.groupPill(r.accountType)}</td>
         <td>${healthChip(r)}${r.statusDetail ? `<div class="fine">${esc(r.statusDetail)}</div>` : ''}</td>
         <td>${esc(r.addedAt || '–')}</td>
@@ -1239,13 +1712,68 @@
     </details>`;
   }
 
+  function readCtxFromEl(el) {
+    return {
+      range: el?.dataset?.tmCtxRange || '',
+      week: el?.dataset?.tmCtxWeek || '',
+      month: el?.dataset?.tmCtxMonth || '',
+    };
+  }
+
   async function handleClick(event, { render, load }) {
     const t = event.target;
     const retryBtn = t.closest('[data-tm-retry]');
     if (retryBtn) {
-      const slot = state.slots[retryBtn.dataset.tmRetry];
+      const slotName = retryBtn.dataset.tmRetry;
+      const slot = state.slots[slotName];
       if (slot) { slot.loadedKey = ''; slot.pendingKey = ''; slot.error = ''; }
-      render();
+      if (slotName === 'member' || slotName === 'accountPosts') syncDrawer();
+      else render();
+      return true;
+    }
+    const closeDr = t.closest('[data-tm-dr-close]');
+    if (closeDr) {
+      closeDrawer();
+      // 若本身是带 href 的跳转链接（如个人单帖采样页），返回 false 让浏览器继续跳转
+      return !(closeDr.tagName === 'A' && closeDr.getAttribute?.('href'));
+    }
+    const backBtn = t.closest('[data-tm-dr-back]');
+    if (backBtn) {
+      openMemberDrawer(backBtn.dataset.tmDrBack, {
+        range: state.drawer.range,
+        week: state.drawer.week,
+        month: state.drawer.month,
+      });
+      return true;
+    }
+    const drRange = t.closest('[data-tm-dr-range]');
+    if (drRange) {
+      state.drawer.range = drRange.dataset.tmDrRange;
+      state.drawer.week = '';
+      state.drawer.month = '';
+      syncDrawer({ resetScroll: true });
+      return true;
+    }
+    const drPsort = t.closest('[data-tm-dr-psort]');
+    if (drPsort) {
+      state.drawer.postSort = drPsort.dataset.tmDrPsort === 'impressions' ? 'impressions' : 'time';
+      syncDrawer({ resetScroll: false });
+      return true;
+    }
+    // 放行外链图标点击，避免误触发外层卡片下钻
+    if (t.closest?.('a.tm-ext-a')) return false;
+    const openAcct = t.closest('[data-tm-open-account]');
+    if (openAcct) {
+      const ctx = readCtxFromEl(openAcct);
+      openAccountDrawer(openAcct.dataset.tmOpenAccount, {
+        owner: openAcct.dataset.tmAcctOwner || state.drawer.owner || '',
+        ...ctx,
+      });
+      return true;
+    }
+    const openMem = t.closest('[data-tm-open-member]');
+    if (openMem) {
+      openMemberDrawer(openMem.dataset.tmOpenMember, readCtxFromEl(openMem));
       return true;
     }
     const ovRange = t.closest('[data-tm-ov-range]');
@@ -1520,6 +2048,14 @@
 
   function handleChange(event, { render }) {
     const t = event.target;
+    if (t.id === 'tm-md-owner') {
+      openMemberDrawer(t.value, {
+        range: state.drawer.range,
+        week: state.drawer.week,
+        month: state.drawer.month,
+      });
+      return true;
+    }
     if (t.id === 'tm-ov-f-owner') { state.overviewFilterOwner = t.value; render(); return true; }
     if (t.id === 'tm-ov-f-type') { state.overviewFilterType = t.value; render(); return true; }
     if (t.id === 'tm-ov-f-health') { state.overviewFilterHealth = t.value; render(); return true; }
@@ -1577,6 +2113,16 @@
     return false;
   }
 
+  if (typeof addEventListener === 'function') {
+    addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape' || !state.drawer.open) return;
+      if (document.getElementById?.('rem-modal')) return;
+      const activeTag = document.activeElement?.tagName;
+      if (activeTag === 'SELECT') return;
+      closeDrawer();
+    });
+  }
+
   window.TeamUI = {
     invalidate,
     hasPendingProbe,
@@ -1585,6 +2131,10 @@
     renderRankings,
     renderAccounts,
     renderSystemSection,
+    openMemberDrawer,
+    openAccountDrawer,
+    closeDrawer,
+    isDrawerOpen,
     handleClick,
     handleChange,
     handleInput,

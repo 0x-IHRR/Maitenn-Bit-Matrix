@@ -49,6 +49,7 @@ let workspaceMode = (() => {
 function setWorkspaceMode(mode, { navigate = true } = {}) {
   workspaceMode = mode === 'team' ? 'team' : 'personal';
   try { localStorage.setItem('xm_workspace_mode', workspaceMode); } catch { /* 忽略隐私模式限制 */ }
+  window.TeamUI?.closeDrawer?.();
   if (workspaceMode === 'team') window.TeamUI?.invalidate();
   if (!navigate) return;
   const target = workspaceMode === 'team' ? '#/team/overview' : '#/screen';
@@ -1806,7 +1807,7 @@ document.addEventListener('input', (event) => {
   if (window.TeamUI) TeamUI.handleInput(event, { render, load });
 });
 addEventListener('scroll', hideAnomPop, true);
-addEventListener('hashchange', () => { hideAnomPop(); if (S) { render(); scrollTo(0, 0); } });
+addEventListener('hashchange', () => { hideAnomPop(); window.TeamUI?.closeDrawer?.(); if (S) { render(); scrollTo(0, 0); } });
 addEventListener('resize', () => { hideAnomPop(); after(); });
 load();
-setInterval(() => { if (!document.hidden && S && !isEditingForm()) load(); }, 60000);
+setInterval(() => { if (!document.hidden && S && !isEditingForm() && !window.TeamUI?.isDrawerOpen?.()) load(); }, 60000);
