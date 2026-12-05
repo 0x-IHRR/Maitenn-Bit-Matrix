@@ -120,7 +120,7 @@ function statusBody(dataDir, db, opsState = null) {
   const posts = posts60.filter(p => p.createdAt && p.createdAt >= since30);
   const matrixViews = loadMatrixBundle(db, now, posts60);
   const matrix = matrixViews['7d'].rows;
-  const listed = db.prepare(`SELECT handle, list, "group" AS group_name, display_name, enabled, note, status, status_detail, last_ok_at FROM watchlist ORDER BY CASE WHEN list='matrix' THEN 0 ELSE 1 END, handle`).all();
+  const listed = db.prepare(`SELECT handle, list, "group" AS group_name, display_name, enabled, note, status, status_detail, last_ok_at FROM watchlist WHERE list IN ('matrix','benchmark') ORDER BY CASE WHEN list='matrix' THEN 0 ELSE 1 END, handle`).all();
   const issues = [
     ...healthIssues({
       accounts: listed.map(account => ({ identity: account.handle, status: account.status, enabled: account.enabled !== 0, lastSuccess: account.last_ok_at })),

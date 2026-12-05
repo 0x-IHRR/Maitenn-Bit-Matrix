@@ -65,5 +65,10 @@ test('代码里没有发帖或互动调用', () => {
   assert.doesNotMatch(server, /import[^;]*access\.mjs/);
   const cli = fs.readFileSync(path.join(root, 'cli.mjs'), 'utf8');
   assert.doesNotMatch(cli, /namedTunnelArgs/);
-  assert.doesNotMatch(cli, /方正/);
+  const privateHits = [];
+  for (const file of sourceFiles(root)) {
+    const text = fs.readFileSync(file, 'utf8');
+    if (/方正/.test(text)) privateHits.push(path.relative(root, file));
+  }
+  assert.deepEqual(privateHits, []);
 });

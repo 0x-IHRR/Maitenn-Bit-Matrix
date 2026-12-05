@@ -414,15 +414,15 @@ test('按月日历懒加载、备注编辑、流量报剔除对标、搜索时�
     const addPost = db.prepare(`INSERT INTO posts (post_id, handle, kind, created_at, text, url, first_seen, last_fetched) VALUES (?, ?, 'original', ?, ?, ?, ?, ?)`);
     const addSnap = db.prepare(`INSERT INTO post_snapshots (post_id, run_id, source, fetched_at, impressions, likes, bookmarks) VALUES (?, ?, 'A', ?, ?, ?, ?)`);
 
-    addPost.run('p_nov', 'm1', '2026-11-28T06:00:00Z', '11月自有帖', 'https://x.com/m1/status/1', now.toISOString(), now.toISOString());
+    addPost.run('p_nov', 'm1', '2026-11-27T06:00:00Z', '11月自有帖', 'https://x.com/m1/status/1', now.toISOString(), now.toISOString());
     addPost.run('p_dec', 'm1', '2026-12-02T06:00:00Z', '12月自有帖', 'https://x.com/m1/status/2', now.toISOString(), now.toISOString());
-    addPost.run('p_b1', 'b1', '2026-11-28T07:00:00Z', '11月对标帖', 'https://x.com/b1/status/3', now.toISOString(), now.toISOString());
-    addSnap.run('p_nov', 'r1', '2026-11-29T01:00:00Z', 1200, 10, 2);
+    addPost.run('p_b1', 'b1', '2026-11-27T07:00:00Z', '11月对标帖', 'https://x.com/b1/status/3', now.toISOString(), now.toISOString());
+    addSnap.run('p_nov', 'r1', '2026-11-27T08:00:00Z', 1200, 10, 2);
     // 同一分钟两条完全相同的快照，应自动合并为 1 条
     addSnap.run('p_dec', 'r1', '2026-12-04T00:20:05Z', 5000, 30, 5);
     addSnap.run('p_dec', 'r2', '2026-12-04T00:20:42Z', 5000, 30, 5);
     addSnap.run('p_dec', 'r3', '2026-12-04T02:30:00Z', 5800, 35, 6);
-    addSnap.run('p_b1', 'r3', '2026-11-29T02:30:00Z', 990000, 1000, 200);
+    addSnap.run('p_b1', 'r3', '2026-11-27T09:00:00Z', 990000, 1000, 200);
 
     // 1. 按月日历只含自有矩阵且严格按月切片
     const nov = loadCalendarMonth(db, '2026-11');
@@ -437,7 +437,7 @@ test('按月日历懒加载、备注编辑、流量报剔除对标、搜索时�
     const detail = loadPostDetail(db, 'p_dec', now);
     assert.equal(detail.snapshots.length, 2);
 
-    // 3. 流量周报（上周 11/23~11/29）严格剔除对标账号（99 万不计入）
+    // 3. 流量周报（上周六~周五 11/21~11/27）严格剔除对标账号（99 万不计入）
     const weekRep = buildReport(db, 'week', now);
     assert.equal(weekRep.rows.length, 1);
     assert.equal(weekRep.rows[0].handle, 'm1');
