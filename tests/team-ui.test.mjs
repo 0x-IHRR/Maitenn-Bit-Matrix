@@ -47,6 +47,7 @@ test('前端脚本（mt.js / team.js / app.js）语法完整解析，个人复�
   assert.match(personalBar, /data-ws-mode="personal"/);
   assert.match(personalBar, /data-ws-mode="team"/);
   assert.match(personalBar, /#\/matrix/);
+  assert.doesNotMatch(personalBar, /bell-btn/);
 
   const teamBar = ctx.topbar({
     runs: [],
