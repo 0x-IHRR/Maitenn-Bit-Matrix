@@ -56,8 +56,14 @@ test('代码里没有发帖或互动调用', () => {
   assert.deepEqual(app.match(/method\s*:\s*['"][^'"]+['"]/g), ["method: 'POST'"]);
   assert.match(app, /postJson\(\s*['"]\/api\/watchlist['"]/);
   // 确保前端调用的所有本机 POST 端点均在批准的管理白名单内
-  const postPaths = [...app.matchAll(/postJson\(\s*['"]([^'"]+)['"]/g)].map(m => m[1]);
-  const allowedPosts = new Set(['/api/watchlist', '/api/kpi', '/api/telegram', '/api/ops', '/api/ai', '/api/reminders']);
+  const teamJs = fs.readFileSync(path.join(root, 'web/team.js'), 'utf8');
+  assert.doesNotMatch(teamJs, /fetch\(\s*['"]https?:/);
+  assert.doesNotMatch(teamJs, /method\s*:/);
+  const postPaths = [
+    ...[...app.matchAll(/postJson\(\s*['"]([^'"]+)['"]/g)].map(m => m[1]),
+    ...[...teamJs.matchAll(/postJson\(\s*['"]([^'"]+)['"]/g)].map(m => m[1]),
+  ];
+  const allowedPosts = new Set(['/api/watchlist', '/api/kpi', '/api/telegram', '/api/ops', '/api/ai', '/api/reminders', '/api/team/config', '/api/team/accounts', '/api/observers']);
   for (const p of postPaths) assert.equal(allowedPosts.has(p), true, `未批准的 POST 端点：${p}`);
   // 隐私脱敏防回归：源码中不得硬编码个人 GitHub 仓库地址或私人姓名
   assert.doesNotMatch(app, /0x-IHRR|Maitenn-Bit-Matrix/i);
@@ -65,5 +71,10 @@ test('代码里没有发帖或互动调用', () => {
   assert.doesNotMatch(server, /import[^;]*access\.mjs/);
   const cli = fs.readFileSync(path.join(root, 'cli.mjs'), 'utf8');
   assert.doesNotMatch(cli, /namedTunnelArgs/);
-  assert.doesNotMatch(cli, /方正/);
+  const privateHits = [];
+  for (const file of sourceFiles(root)) {
+    const text = fs.readFileSync(file, 'utf8');
+    if (/方正/.test(text)) privateHits.push(path.relative(root, file));
+  }
+  assert.deepEqual(privateHits, []);
 });

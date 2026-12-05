@@ -20,7 +20,6 @@ let calCache = new Map();
 let postCache = new Map();
 let openFolds = new Set();
 let envAutoChecked = false;
-let bellOpen = false;
 let modalDismissed = false;
 let probePollTimer = null;
 const clientErrors = [];
@@ -42,6 +41,21 @@ let showGrowth = (() => {
   try { return localStorage.getItem('xm_show_growth') === '1'; }
   catch { return false; }
 })();
+let workspaceMode = (() => {
+  try { return localStorage.getItem('xm_workspace_mode') === 'team' ? 'team' : 'personal'; }
+  catch { return 'personal'; }
+})();
+function setWorkspaceMode(mode, { navigate = true } = {}) {
+  workspaceMode = mode === 'team' ? 'team' : 'personal';
+  try { localStorage.setItem('xm_workspace_mode', workspaceMode); } catch { /* 忽略隐私模式限制 */ }
+  window.TeamUI?.closeDrawer?.();
+  if (workspaceMode === 'team') window.TeamUI?.invalidate();
+  else window.TeamUI?.cancelPending?.();
+  if (!navigate) return;
+  const target = workspaceMode === 'team' ? '#/team/overview' : '#/screen';
+  if (location.hash !== target) location.hash = target;
+  else render();
+}
 const tile = (lab, val, sub = '', cls = '') => `<div class="panel tile ${cls}"><div class="lab">${lab}</div><div class="val">${val}</div>${sub ? `<div class="dl">${sub}</div>` : ''}</div>`;
 const sec = (title, note = '') => `<div class="sec"><h2>${title}</h2><span class="note">${note}</span></div>`;
 
@@ -271,6 +285,7 @@ function vTraffic() {
         `浏览 ${metricText(row.top.impressions)}`,
         `赞 ${metricText(row.top.likes)}`,
         `转 ${metricText(row.top.reposts)}`,
+        `评 ${metricText(row.top.replies)}`,
         `藏 ${metricText(row.top.bookmarks)}`,
       ].join(' · ');
       topCell = `<div class="rep-post">
@@ -336,9 +351,9 @@ function watchChip(row) {
   const needTip = !['ok', 'removed'].includes(row.status);
   if (needTip) {
     const lines = [row.detail || (row.status === 'pending' ? '尚未完成首次检测，可点击右侧「检测」立即核验' : (row.status === 'warming' ? '养号阶段，持续监控数据' : (row.status === 'archived' ? '已归档，保留历史数据，随时可恢复' : (row.status === 'paused' ? '已暂搁，保留历史数据，随时可恢复' : `当前状态：${label}`))))];
-    return `<span class="st-chip ${cls} anom-chip" tabindex="0" data-tip-title="${esc(label)}" data-tip-level="${tipLevel}" data-tip-lines="${esc(JSON.stringify(lines))}"><i>${mark}</i>${label}</span>`;
+    return `<span class="st-chip ${cls} anom-chip" tabindex="0" data-tip-title="${esc(label)}" data-tip-level="${tipLevel}" data-tip-lines="${esc(JSON.stringify(lines))}"><i>${mark}</i>${esc(label)}</span>`;
   }
-  return `<span class="st-chip ${cls}"><i>${mark}</i>${label}</span>`;
+  return `<span class="st-chip ${cls}"><i>${mark}</i>${esc(label)}</span>`;
 }
 function vWatchlist() {
   const allRows = (S.watchlist || []).slice().sort((a, b) => {
@@ -648,7 +663,7 @@ function formatRunLists(raw) {
   } catch {
     arr = String(raw).split(',').map(s => s.trim()).filter(Boolean);
   }
-  const map = { matrix: '矩阵账号', benchmark: '参考对标' };
+  const map = { matrix: '矩阵账号', benchmark: '参考对标', team: '团队账号' };
   return arr.map(k => map[k] || k).join(' + ');
 }
 
@@ -789,8 +804,8 @@ function vSystem() {
   const mcpAgentPrompt = `请帮我把本地的「X 矩阵数据监控」MCP 服务接入到当前 AI 客户端（如 Claude Desktop / Cursor / Codex / T3 Code）：\n1. 在 MCP 配置中加入以下 stdio 服务（仅读取本机数据库与生成运营建议，不执行任何 X 平台写操作）：\n${mcpJson}\n2. 接入后调用一次 get_matrix_overview 校验连通性，并说明当前矩阵账号近 7 天曝光与环比变化。\n注意：主盘工具默认只返回矩阵账号，如需对照参考对标，请使用 compare_benchmarks 工具独立分析，不要将对标账号混入主盘汇总。`;
   const mcpToolsHtml = (mcpInfo.tools || []).map(t => `<div class="mcp-tool"><code>${esc(t.name)}</code><span>${esc(t.description)}</span></div>`).join('');
 
-  const syncSched = S.syncSchedule || { matrix: ['09:30', '21:30'], benchmark: ['10:00'], defaultMatrix: ['09:30', '21:30'], defaultBenchmark: ['10:00'], isDefault: true };
-  const schedSummary = `矩阵 ${(syncSched.matrix || []).join(' / ') || '未设'} · 对标 ${(syncSched.benchmark || []).join(' / ') || '关闭'}${syncSched.isDefault ? '（默认）' : '（自定义）'}`;
+  const syncSched = S.syncSchedule || { matrix: ['09:30', '21:30'], benchmark: ['10:00'], team: [], defaultMatrix: ['09:30', '21:30'], defaultBenchmark: ['10:00'], defaultTeam: [], isDefault: true };
+  const schedSummary = `矩阵 ${(syncSched.matrix || []).join(' / ') || '未设'} · 对标 ${(syncSched.benchmark || []).join(' / ') || '关闭'}${syncSched.team?.length ? ` · 团队 ${syncSched.team.join(' / ')}` : ''}${syncSched.isDefault ? '（默认）' : '（自定义）'}`;
 
   return `${healthNotices(S.health || {})}
     <div class="grid g4" style="margin-top:4px">${tile('守护服务', '运行中', '本机常驻监控', 'accent-green')}${tile('Twitter CLI', esc(cliTileVal), esc(cliTileSub), 'accent-blue')}${tile('今日采集调用', quotaVal, quotaSub, 'accent-indigo')}${tile('Telegram 通知', tg.enabled ? '已启用' : '未启用', tg.hasToken ? '已保存 Token' : '尚未配置', 'accent-amber')}</div>
@@ -822,6 +837,7 @@ function vSystem() {
           <div class="grid2">
             <div><label class="lab" for="sched-matrix">矩阵账号采集时段（1–8 档）</label><input class="inp" id="sched-matrix" value="${esc((syncSched.matrix || []).join(', '))}" placeholder="09:30, 21:30"></div>
             <div><label class="lab" for="sched-bench">参考对标采集时段（0–4 档，留空不自动抓对标）</label><input class="inp" id="sched-bench" value="${esc((syncSched.benchmark || []).join(', '))}" placeholder="10:00"></div>
+            <div style="grid-column:1/-1"><label class="lab" for="sched-team">团队账号采集时段（0–6 档，留空则仅手动触发）</label><input class="inp" id="sched-team" value="${esc((syncSched.team || []).join(', '))}" placeholder="例如：11:00, 22:00（与个人矩阵配额独立隔离）"></div>
           </div>
           <div class="btns" style="margin-top:10px"><button class="btn pri" type="button" id="sched-save">保存并同步定时任务</button></div>
         </div>
@@ -864,6 +880,7 @@ function vSystem() {
     </div>
 
     ${sec('高级配置', '')}
+    ${window.TeamUI ? TeamUI.renderSystemSection(S, foldAttr) : ''}
     <details class="panel cfg-fold" ${foldAttr('mcp')}>
       <summary><div class="cfg-fold-hd"><h3>MCP 外部 AI 接入（Claude / Cursor / Codex / T3）</h3><span class="st-chip published"><i>✓</i>${(mcpInfo.tools || []).length || 6} 个工具就绪 · 对标隔离</span></div></summary>
       <div class="cfg-fold-body">
@@ -967,6 +984,7 @@ function vSystem() {
         <div class="sys-scroll">
           ${(syncSched.matrix || []).map(t => `<div class="prow"><b>每天 ${esc(t)}</b><span>自动采集矩阵账号，刷新粉丝与帖子数据</span></div>`).join('')}
           ${(syncSched.benchmark || []).map(t => `<div class="prow"><b>每天 ${esc(t)}</b><span>自动采集参考对标号数据</span></div>`).join('')}
+          ${(syncSched.team || []).map(t => `<div class="prow"><b>每天 ${esc(t)}</b><span>自动采集团队账号（独立配额 + LRU 轮转）</span></div>`).join('')}
           <div class="prow"><b>每 1 分钟</b><span>服务端自动核对名单变更与每日数据库增量备份</span></div>
         </div>
       </div>
@@ -991,55 +1009,58 @@ function vSystem() {
     </div>`;
 }
 
-function renderBellOverlay() {
+function renderReminderModal() {
   const rem = S?.reminders || { items: [], due: [], popupDue: [] };
-  let bellHtml = '';
-  if (bellOpen) {
-    const due = rem.due || [];
-    const listHtml = due.length
-      ? due.map(r => `<div class="bell-item">
-          <div class="bell-item-top"><b>${esc(r.title)}</b><span class="b-tag win">${esc(r.scheduleText)}</span></div>
-          ${r.audience || r.note ? `<div class="fine" style="margin:0">${[r.audience, r.note].filter(Boolean).map(esc).join(' · ')}</div>` : ''}
-          <div class="btns">
-            <button class="btn pri" type="button" data-rem-done="${esc(r.id)}" style="padding:5px 14px;font-size:12px">已读</button>
-          </div>
-        </div>`).join('')
-      : '<div class="fine" style="margin:6px 0 10px">今天没有未读的定时工作提醒。</div>';
-    bellHtml = `<div class="bell-pop" id="bell-pop">
-      <div class="bell-pop-hd"><b>定时工作提醒（${due.length}）</b><a href="#/system" id="bell-manage" style="font-size:12px;color:var(--accent)">管理规则 →</a></div>
-      ${listHtml}
-      ${due.length > 1 ? '<div class="btns" style="justify-content:flex-end;margin-top:4px"><button class="btn" type="button" id="rem-done-all" style="padding:5px 12px;font-size:12px">全部已读</button></div>' : ''}
-    </div>`;
-  }
-  let modalHtml = '';
-  if (!modalDismissed && (rem.popupDue || []).length > 0) {
-    const rows = rem.popupDue.map(r => `<div class="modal-row">
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
-        <b>${esc(r.title)}</b>
-        <div style="display:flex;gap:6px;flex-wrap:wrap">${r.audience ? `<span class="b-tag">${esc(r.audience)}</span>` : ''}<span class="b-tag win">${esc(r.scheduleText)}</span></div>
+  if (modalDismissed || !(rem.popupDue || []).length) return '';
+  const rows = rem.popupDue.map(r => `<div class="modal-row">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+      <b>${esc(r.title)}</b>
+      <div style="display:flex;gap:6px;flex-wrap:wrap">${r.audience ? `<span class="b-tag">${esc(r.audience)}</span>` : ''}<span class="b-tag win">${esc(r.scheduleText)}</span></div>
+    </div>
+    ${r.note ? `<div class="fine" style="margin:0">${esc(r.note)}</div>` : ''}
+    <div class="btns"><button class="btn pri" type="button" data-rem-done="${esc(r.id)}" style="padding:5px 14px;font-size:12.5px">已读</button></div>
+  </div>`).join('');
+  return `<div class="modal-mask" id="rem-modal">
+    <div class="modal-card" role="dialog" aria-modal="true">
+      <h3>今日工作提醒</h3>
+      <div class="modal-sub">今天有 ${rem.popupDue.length} 项固定填报事项待查看</div>
+      <div class="modal-list">${rows}</div>
+      <div class="modal-ft">
+        <button class="btn" type="button" id="rem-snooze-all">稍后提醒</button>
+        <button class="btn pri" type="button" id="rem-done-all">全部已读</button>
       </div>
-      ${r.note ? `<div class="fine" style="margin:0">${esc(r.note)}</div>` : ''}
-      <div class="btns"><button class="btn pri" type="button" data-rem-done="${esc(r.id)}" style="padding:5px 14px;font-size:12.5px">已读</button></div>
-    </div>`).join('');
-    modalHtml = `<div class="modal-mask" id="rem-modal">
-      <div class="modal-card" role="dialog" aria-modal="true">
-        <h3>今日工作提醒</h3>
-        <div class="modal-sub">今天有 ${rem.popupDue.length} 项固定填报事项待查看</div>
-        <div class="modal-list">${rows}</div>
-        <div class="modal-ft">
-          <button class="btn" type="button" id="rem-snooze-all">稍后提醒</button>
-          <button class="btn pri" type="button" id="rem-done-all">全部已读</button>
-        </div>
-      </div>
-    </div>`;
-  }
-  return bellHtml + modalHtml;
+    </div>
+  </div>`;
 }
 
+function isEditingForm() {
+  if (window.TeamUI?.hasUnsavedForm?.()) return true;
+  const ae = document.activeElement;
+  return Boolean(ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName) && /^(wl|kpi|tg|ai|rem|sched|tm|obs)-/.test(ae.id || ''));
+}
 function render() {
-  const hash = location.hash || '#/screen';
+  const activeEl = document.activeElement;
+  const focusKeep = activeEl && activeEl.id === 'tm-ac-search'
+    ? { id: activeEl.id, start: activeEl.selectionStart, end: activeEl.selectionEnd }
+    : null;
+  const defaultHash = workspaceMode === 'team' ? '#/team/overview' : '#/screen';
+  const hash = location.hash || defaultHash;
   const parts = hash.slice(2).split('/');
-  const key = parts[0] || 'screen';
+  const key = parts[0] || (workspaceMode === 'team' ? 'team' : 'screen');
+  if (key === 'team' && workspaceMode !== 'team') {
+    workspaceMode = 'team';
+    try { localStorage.setItem('xm_workspace_mode', 'team'); } catch { /* 忽略 */ }
+  } else if (['screen', 'matrix', 'traffic', 'calendar', 'watchlist', 'posts', 'post'].includes(key) && workspaceMode !== 'personal') {
+    workspaceMode = 'personal';
+    try { localStorage.setItem('xm_workspace_mode', 'personal'); } catch { /* 忽略 */ }
+  }
+  const teamSub = parts[1] || 'overview';
+  const teamViews = {
+    overview: () => TeamUI.renderOverview(S, render),
+    weekly: () => TeamUI.renderWeekly(S, render),
+    rankings: () => TeamUI.renderRankings(S, render),
+    accounts: () => TeamUI.renderAccounts(S, render),
+  };
   const views = {
     screen: vScreen,
     matrix: vMatrix,
@@ -1049,20 +1070,33 @@ function render() {
     system: vSystem,
     posts: () => vPosts(parts[1] ? decodeURIComponent(parts[1]) : ''),
     post: () => vPostDetail(parts[1] ? decodeURIComponent(parts[1]) : ''),
+    team: () => (teamViews[teamSub] || teamViews.overview)(),
   };
-  const view = views[key] || vScreen;
-  const navActive = key === 'posts' || key === 'post' ? 'matrix' : (views[key] ? key : 'screen');
+  const view = views[key] || (workspaceMode === 'team' ? views.team : vScreen);
+  const navActive = key === 'team'
+    ? `team-${teamViews[teamSub] ? teamSub : 'overview'}`
+    : (key === 'posts' || key === 'post' ? 'matrix' : (views[key] ? key : 'screen'));
   after = () => {};
-  $('#app').innerHTML = topbar(S, navActive) + view() + renderBellOverlay();
+  $('#app').innerHTML = topbar(S, navActive, workspaceMode) + view() + renderReminderModal();
   after();
+  if (focusKeep) {
+    const nextEl = document.getElementById(focusKeep.id);
+    if (nextEl) {
+      nextEl.focus();
+      try { nextEl.setSelectionRange(focusKeep.start ?? nextEl.value.length, focusKeep.end ?? nextEl.value.length); } catch { /* 忽略 */ }
+    }
+  }
+  syncProbePoll();
 }
 function syncProbePoll() {
-  const needPoll = (S?.watchlist || []).some(item => item.status === 'checking') || Boolean(S?.ops?.running);
+  const needPoll = (S?.watchlist || []).some(item => item.status === 'checking')
+    || Boolean(S?.ops?.running)
+    || Boolean(S?.teamProbe?.active)
+    || Boolean(window.TeamUI?.hasPendingProbe?.());
   if (needPoll && !probePollTimer) {
     probePollTimer = setInterval(() => {
-      if (document.hidden) return;
-      const ae = document.activeElement;
-      if (ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName) && /^(wl|kpi|tg|ai|rem|sched)-/.test(ae.id || '')) return;
+      if (document.hidden || isEditingForm()) return;
+      if (S?.teamProbe?.active || window.TeamUI?.hasPendingProbe?.()) window.TeamUI?.invalidate();
       load();
     }, 2000);
   } else if (!needPoll && probePollTimer) {
@@ -1074,10 +1108,11 @@ let lastRunSig = '';
 async function load() {
   try {
     const next = await api('/api/status');
-    const sig = `${next.runs?.[0]?.run_id || ''}|${next.ops?.finishedAt || ''}`;
+    const sig = `${next.runs?.[0]?.run_id || ''}|${next.ops?.finishedAt || ''}|${next.teamProbe?.seq ?? 0}`;
     if (lastRunSig && sig !== lastRunSig) {
       postCache.clear();
       calCache.clear();
+      window.TeamUI?.invalidate();
     }
     lastRunSig = sig;
     S = next;
@@ -1088,22 +1123,14 @@ async function load() {
   }
 }
 document.addEventListener('click', async (event) => {
-  if (event.target.closest('#bell-btn')) {
-    bellOpen = !bellOpen;
-    render();
+  const wsBtn = event.target.closest('[data-ws-mode]');
+  if (wsBtn) {
+    setWorkspaceMode(wsBtn.dataset.wsMode, { navigate: true });
     return;
   }
-  if (event.target.id === 'bell-manage') {
-    bellOpen = false;
-    return;
-  }
-  if (bellOpen && !event.target.closest('#bell-pop') && !event.target.closest('#bell-btn')) {
-    bellOpen = false;
-    render();
-  }
+  if (window.TeamUI && await TeamUI.handleClick(event, { render, load })) return;
   if (event.target.id === 'rem-done-all') {
     modalDismissed = true;
-    bellOpen = false;
     try { await postJson('/api/reminders', { action: 'complete_all' }); toast('已全部标为已读'); await load(); }
     catch (error) { toast(error.message); render(); }
     return;
@@ -1326,6 +1353,7 @@ document.addEventListener('click', async (event) => {
         action: 'schedule',
         matrix: $('#sched-matrix')?.value || '',
         benchmark: $('#sched-bench')?.value || '',
+        team: $('#sched-team')?.value ?? '',
       });
       toast(res.message || '已保存定时采集时段');
       await load();
@@ -1589,6 +1617,7 @@ document.addEventListener('click', async (event) => {
   }
 });
 document.addEventListener('change', async (event) => {
+  if (window.TeamUI && TeamUI.handleChange(event, { render, load })) return;
   const input = event.target;
   if (input.id === 'cal-month-pick') {
     calMonth = input.value;
@@ -1745,8 +1774,11 @@ document.addEventListener('focusin', (event) => {
 document.addEventListener('focusout', (event) => {
   if (event.target.closest?.('.anom-chip')) hideAnomPop();
 });
+document.addEventListener('input', (event) => {
+  if (window.TeamUI) TeamUI.handleInput(event, { render, load });
+});
 addEventListener('scroll', hideAnomPop, true);
-addEventListener('hashchange', () => { hideAnomPop(); if (S) { render(); scrollTo(0, 0); } });
+addEventListener('hashchange', () => { hideAnomPop(); window.TeamUI?.closeDrawer?.(); if (S) { render(); scrollTo(0, 0); } });
 addEventListener('resize', () => { hideAnomPop(); after(); });
 load();
-setInterval(() => { if (!document.hidden && S) load(); }, 60000);
+setInterval(() => { if (!document.hidden && S && !isEditingForm() && !window.TeamUI?.isDrawerOpen?.()) load(); }, 60000);

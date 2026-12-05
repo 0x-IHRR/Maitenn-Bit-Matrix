@@ -6,7 +6,7 @@ import zlib from 'node:zlib';
 import { pathToFileURL } from 'node:url';
 import { assertSafeDataDir, ensureLayout, resolveConfig } from './lib/config.mjs';
 import { openDatabase } from './lib/db.mjs';
-import { COOKIE_NAME, cookieHeader, ensureAccessKey, keyEqual, readCookie } from './lib/auth.mjs';
+import { COOKIE_NAME, cookieHeader, ensureAccessKey, readCookie, verifyAccess } from './lib/auth.mjs';
 import { requestAllowed } from './lib/guard.mjs';
 import { readTunnel } from './lib/tunnel.mjs';
 import { readBriefing } from './lib/insights.mjs';
@@ -14,14 +14,28 @@ import { generateAiBriefing, readAiConfig, writeAiConfig } from './lib/ai-briefi
 import { computeKpiProgress, writeKpiConfig } from './lib/kpi.mjs';
 import { loadAccountAnalytics, loadAccountCurves, loadMatrixBundle, loadPausedAccounts, loadPosts, rangeSinceIso } from './lib/matrix-query.mjs';
 import { TOOL_DEFS } from './lib/mcp-tools.mjs';
+import { TEAM_TOOL_DEFS } from './lib/mcp-team-tools.mjs';
 import { readTelegramConfig, sendTelegramText, writeTelegramConfig } from './lib/notify.mjs';
-import { buildDiagnosticsReport, createOpsController, getAutostartStatus, loadCalendarMonth, loadPostDetail, saveSyncSchedule, setAutostart } from './lib/ops.mjs';
+import { listObserversPublic, removeObserver, resetObserverCooldown, testObserver, upsertObserver } from './lib/observer-pool.mjs';
+import { buildDiagnosticsReport, createOpsController, defaultEnvRunner, getAutostartStatus, loadCalendarMonth, loadPostDetail, saveSyncSchedule, setAutostart } from './lib/ops.mjs';
 import { applyReminderAction, dispatchDueRemindersToTelegram, evaluateReminders } from './lib/reminders.mjs';
 import { loadStoredReports, rebuildReports } from './lib/reports.mjs';
 import { backupDatabase } from './lib/backup.mjs';
 import { LIMITS, readSyncSchedule } from './lib/plan.mjs';
 import { shanghaiDate } from './lib/dates.mjs';
 import { healthIssues } from './lib/review.mjs';
+import {
+  addTeamAccount,
+  batchUpdateTeamAccounts,
+  commitTeamImport,
+  exportTeamAccountsCsv,
+  listTeamAccounts,
+  previewTeamImport,
+  teamTemplateCsv,
+  updateTeamAccount,
+} from './lib/team-accounts.mjs';
+import { readTeamConfig, writeTeamConfig } from './lib/team-config.mjs';
+import { loadTeamAccountPosts, loadTeamHealthDetail, loadTeamMemberDetail, loadTeamOverview, loadTeamRankings, loadTeamWeeklyReport } from './lib/team-query.mjs';
 import { applyWatchAction, markChecking, readNotices, seedIfNew, syncWatchlist } from './lib/watchlist.mjs';
 import { probeAccount } from './lib/fetch.mjs';
 
@@ -56,6 +70,7 @@ const STATIC_FILES = {
   '/static/mt.css': ['web/mt.css', 'text/css; charset=utf-8'],
   '/static/mt.js': ['web/mt.js', 'text/javascript; charset=utf-8'],
   '/static/editorial.js': ['web/editorial.js', 'text/javascript; charset=utf-8'],
+  '/static/team.js': ['web/team.js', 'text/javascript; charset=utf-8'],
   '/static/app.js': ['web/app.js', 'text/javascript; charset=utf-8'],
   '/static/metrics.js': ['web/metrics.js', 'text/javascript; charset=utf-8'],
   '/static/icon-180.png': ['web/icon-180.png', 'image/png'],
@@ -79,7 +94,7 @@ function send(res, code, body, type = 'application/json; charset=utf-8', extra =
   res.end(raw);
 }
 
-const FINGERPRINT_FILES = ['monitor.db', 'monitor.db-wal', 'briefing.json', 'kpi.json', 'telegram.json', 'ai.json', 'reminders.json', 'quota.json', 'watchlist.csv'];
+const FINGERPRINT_FILES = ['monitor.db', 'monitor.db-wal', 'briefing.json', 'kpi.json', 'telegram.json', 'ai.json', 'reminders.json', 'quota.json', 'watchlist.csv', 'team.json', 'observers.json'];
 function dataFingerprint(dataDir, opsState, epoch) {
   const parts = [String(epoch), shanghaiDate(new Date()), opsState.running ? '1' : '0', opsState.finishedAt || '', opsState.env?.checkedAt || ''];
   for (const name of FINGERPRINT_FILES) {
@@ -112,7 +127,7 @@ function aiPublicStatus(dataDir) {
   };
 }
 
-function statusBody(dataDir, db, opsState = null) {
+function statusBody(dataDir, db, opsState = null, teamProbe = null) {
   const tunnel = readTunnel(dataDir);
   const now = new Date();
   const posts60 = loadPosts(db, now, { days: 60 });
@@ -120,7 +135,7 @@ function statusBody(dataDir, db, opsState = null) {
   const posts = posts60.filter(p => p.createdAt && p.createdAt >= since30);
   const matrixViews = loadMatrixBundle(db, now, posts60);
   const matrix = matrixViews['7d'].rows;
-  const listed = db.prepare(`SELECT handle, list, "group" AS group_name, display_name, enabled, note, status, status_detail, last_ok_at FROM watchlist ORDER BY CASE WHEN list='matrix' THEN 0 ELSE 1 END, handle`).all();
+  const listed = db.prepare(`SELECT handle, list, "group" AS group_name, display_name, enabled, note, status, status_detail, last_ok_at FROM watchlist WHERE list IN ('matrix','benchmark') ORDER BY CASE WHEN list='matrix' THEN 0 ELSE 1 END, handle`).all();
   const issues = [
     ...healthIssues({
       accounts: listed.map(account => ({ identity: account.handle, status: account.status, enabled: account.enabled !== 0, lastSuccess: account.last_ok_at })),
@@ -176,9 +191,19 @@ function statusBody(dataDir, db, opsState = null) {
       dataDir,
       tools: TOOL_DEFS.map(t => ({ name: t.name, description: t.description })),
     },
+    teamMcp: {
+      serverName: 'x-team-monitor',
+      command: process.execPath,
+      entryPath: path.resolve(import.meta.dirname, 'mcp-team.mjs'),
+      dataDir,
+      tools: TEAM_TOOL_DEFS.map(t => ({ name: t.name, description: t.description })),
+    },
     reminders: evaluateReminders(dataDir, now),
     autostart: getAutostartStatus(),
     syncSchedule: readSyncSchedule(dataDir),
+    teamConfig: readTeamConfig(dataDir),
+    observers: listObserversPublic(dataDir, now),
+    teamProbe: teamProbe || { active: false, seq: 0 },
     ops: opsState || { running: false, task: '', startedAt: '', finishedAt: '', lastResult: null, lastError: '', env: null },
     briefing: readBriefing(dataDir),
     reports: reportsFor(db, now),
@@ -200,8 +225,14 @@ function conflictFiles(dataDir) {
 
 function quotaView(db, dataDir, now) {
   const day = shanghaiDate(now);
-  const runs = db.prepare(`SELECT calls, started_at, status FROM runs`).all();
-  const used = runs.filter(run => run.started_at && shanghaiDate(run.started_at) === day && ['ok', 'partial'].includes(run.status)).reduce((sum, run) => sum + (run.calls || 0), 0);
+  const runs = db.prepare(`SELECT calls, lists, started_at, status FROM runs`).all();
+  // 个人配额仅统计个人采集（matrix / benchmark），与团队独立配额隔离
+  const used = runs
+    .filter(run => {
+      if (!run.started_at || shanghaiDate(run.started_at) !== day || !['ok', 'partial'].includes(run.status)) return false;
+      return !String(run.lists || '').includes('"team"');
+    })
+    .reduce((sum, run) => sum + (run.calls || 0), 0);
   let saved = {};
   try { saved = JSON.parse(fs.readFileSync(path.join(dataDir, 'quota.json'), 'utf8')); } catch { /* 还没有额度文件 */ }
   return {
@@ -229,62 +260,131 @@ function manifest() {
   };
 }
 
-function readJson(req) {
+function readJson(req, { maxBytes = 20000 } = {}) {
   return new Promise((resolve, reject) => {
     const chunks = [];
+    let total = 0;
+    let oversized = false;
     req.on('data', (chunk) => {
+      total += chunk.length;
+      if (total > maxBytes) {
+        oversized = true;
+        req.destroy();
+        return;
+      }
       chunks.push(chunk);
-      if (Buffer.concat(chunks).length > 20000) req.destroy();
     });
     req.on('end', () => {
+      if (oversized) { resolve(null); return; }
       try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')); }
       catch { resolve(null); }
     });
-    req.on('error', reject);
+    req.on('error', (err) => {
+      if (oversized) resolve(null);
+      else reject(err);
+    });
   });
 }
 
-export function createHandler({ appRoot, dataDir, key, db, twitterBin = 'twitter', probeRunner, envRunner, fetchImpl }) {
+export function createHandler({ appRoot, dataDir, key, db, twitterBin = 'twitter', allowedHosts = [], probeRunner, envRunner, fetchImpl }) {
   const probing = new Set();
+  const probeQueue = [];
+  let probeWorkerActive = false;
+  let probeDoneSeq = 0;
   const staticCache = new Map();
   let cacheEpoch = 0;
   let statusCache = { fp: '', raw: null, gz: null };
+  const teamCache = new Map();
+  const TEAM_CACHE_MAX = 40;
   const invalidateCache = () => {
     cacheEpoch += 1;
     statusCache = { fp: '', raw: null, gz: null };
+    teamCache.clear();
+  };
+  const sendCachedTeamJson = (req, res, viewerOwner, url, computeFn) => {
+    try {
+      const fp = dataFingerprint(dataDir, ops.getState(), cacheEpoch);
+      const cacheKey = `${fp}|${viewerOwner}|${url.pathname}${url.search}`;
+      let entry = teamCache.get(cacheKey);
+      if (entry) {
+        // LRU 刷新位置
+        teamCache.delete(cacheKey);
+        teamCache.set(cacheKey, entry);
+      } else {
+        const result = computeFn();
+        if (result && result.__httpStatus) {
+          return send(res, result.__httpStatus, result.body, 'application/json; charset=utf-8', {}, req);
+        }
+        const raw = Buffer.from(JSON.stringify(result), 'utf8');
+        entry = { raw, gz: null };
+        if (teamCache.size >= TEAM_CACHE_MAX) {
+          const oldest = teamCache.keys().next().value;
+          if (oldest !== undefined) teamCache.delete(oldest);
+        }
+        teamCache.set(cacheKey, entry);
+      }
+      if (acceptsGzip(req) && entry.raw.length > 2048) {
+        if (!entry.gz) entry.gz = zlib.gzipSync(entry.raw, { level: 6 });
+        res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'content-encoding': 'gzip', vary: 'Accept-Encoding', ...SECURITY });
+        res.end(entry.gz);
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', ...SECURITY });
+      res.end(entry.raw);
+    } catch (error) {
+      return send(res, 400, { error: error.message });
+    }
   };
   const ops = createOpsController({ db, dataDir, twitterBin, envRunner, onDone: invalidateCache });
-  const triggerProbe = (handle) => {
-    const keyLower = String(handle || '').toLowerCase();
-    if (!keyLower || probing.has(keyLower)) return;
-    probing.add(keyLower);
-    const opts = { db, handle, twitterBin };
+  // 轻量串行队列：避免批量导入触发探活时多路并发争抢观察号池文件与本地 CLI
+  const drainProbeQueue = () => {
+    if (probeWorkerActive) return;
+    const next = probeQueue.shift();
+    if (!next) return;
+    probeWorkerActive = true;
+    const opts = { db, dataDir, handle: next.handle, twitterBin };
     if (probeRunner) opts.runner = probeRunner;
     Promise.resolve()
       .then(() => probeAccount(opts))
       .catch((error) => {
         try {
           db.prepare(`UPDATE watchlist SET status='error', status_detail=?, updated_at=?, updated_by='probe' WHERE handle=? COLLATE NOCASE`)
-            .run(`检测异常：${String(error?.message || error).slice(0, 120)}`, new Date().toISOString(), handle);
+            .run(`检测异常：${String(error?.message || error).slice(0, 120)}`, new Date().toISOString(), next.handle);
         } catch { /* 数据库已关闭时忽略 */ }
       })
       .finally(() => {
-        probing.delete(keyLower);
+        probing.delete(next.keyLower);
+        probeWorkerActive = false;
+        probeDoneSeq += 1;
         invalidateCache();
+        if (probeQueue.length) drainProbeQueue();
       });
+  };
+  const triggerProbe = (handle) => {
+    const keyLower = String(handle || '').toLowerCase();
+    if (!keyLower || probing.has(keyLower)) return;
+    probing.add(keyLower);
+    probeQueue.push({ handle, keyLower });
+    drainProbeQueue();
+  };
+  const viewerOwnerOf = (req) => {
+    const bound = String(req?.access?.owner || '').trim();
+    if (bound) return bound;
+    return readTeamConfig(dataDir).selfOwnerName;
   };
   const handle = async function handle(req, res) {
     const port = req.socket.localPort;
     const tunnel = readTunnel(dataDir);
-    const allowed = requestAllowed(req, { port, tunnelHostname: tunnel.hostname });
+    const allowed = requestAllowed(req, { port, tunnelHostname: tunnel.hostname, allowedHosts });
     if (!allowed.ok) return send(res, allowed.status, { error: allowed.error });
     const url = new URL(req.url || '/', 'http://127.0.0.1');
-    const cookieOk = keyEqual(readCookie(req.headers.cookie, COOKIE_NAME), key);
+    const cookieAuth = verifyAccess(readCookie(req.headers.cookie, COOKIE_NAME), key);
     const queryKey = url.searchParams.get('key');
-    const queryOk = queryKey != null && keyEqual(queryKey, key);
-    if (!cookieOk) {
-      if (queryOk) {
-        const secure = Boolean(tunnel.hostname) && (allowed.host === tunnel.hostname || allowed.host === `${tunnel.hostname}:443`);
+    const queryAuth = queryKey != null ? verifyAccess(queryKey, key) : { ok: false, role: null, owner: null };
+    if (!cookieAuth.ok) {
+      if (queryAuth.ok) {
+        const forwardedHttps = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase() === 'https';
+        const secure = forwardedHttps || (Boolean(tunnel.hostname) && (allowed.host === tunnel.hostname || allowed.host === `${tunnel.hostname}:443`));
         return send(res, 302, '', 'text/plain; charset=utf-8', {
           'set-cookie': cookieHeader(key, { secure }),
           location: url.pathname || '/',
@@ -293,6 +393,7 @@ export function createHandler({ appRoot, dataDir, key, db, twitterBin = 'twitter
       if (url.pathname.startsWith('/api/')) return send(res, 401, { error: '需要访问口令' });
       return send(res, 401, REJECT_HTML, 'text/html; charset=utf-8');
     }
+    req.access = cookieAuth;
     if (req.method === 'POST' && url.pathname === '/api/watchlist') {
       const body = await readJson(req);
       if (!body) return send(res, 400, { error: '请求格式不对' });
@@ -396,11 +497,109 @@ export function createHandler({ appRoot, dataDir, key, db, twitterBin = 'twitter
           return send(res, 200, result);
         }
         if (body.action === 'schedule') {
-          const result = saveSyncSchedule({ matrix: body.matrix, benchmark: body.benchmark }, { dataDir, port });
+          const result = saveSyncSchedule({ matrix: body.matrix, benchmark: body.benchmark, team: body.team }, { dataDir, port });
           invalidateCache();
           return send(res, 200, result);
         }
         return send(res, 400, { error: '不认识这个运维操作' });
+      } catch (error) { return send(res, 400, { error: error.message }); }
+    }
+    if (req.method === 'POST' && url.pathname === '/api/team/config') {
+      const body = await readJson(req);
+      if (!body) return send(res, 400, { error: '请求格式不对' });
+      try {
+        const config = writeTeamConfig(dataDir, {
+          selfOwnerName: body.selfOwnerName,
+          teamDayCap: body.teamDayCap,
+          frozenCheckDays: body.frozenCheckDays,
+        });
+        invalidateCache();
+        return send(res, 200, { ok: true, config });
+      } catch (error) { return send(res, 400, { error: error.message }); }
+    }
+    if (req.method === 'POST' && url.pathname === '/api/team/accounts') {
+      const body = await readJson(req, { maxBytes: 1024 * 1024 });
+      if (!body) return send(res, 400, { error: '请求格式不对或文件过大（上限 1 MB）' });
+      try {
+        const cfg = readTeamConfig(dataDir);
+        const action = String(body.action || '');
+        if (action === 'preview_import') {
+          const preview = previewTeamImport(db, body.text || '', { selfOwnerName: cfg.selfOwnerName });
+          return send(res, 200, { ok: true, preview });
+        }
+        if (action === 'commit_import') {
+          const result = commitTeamImport(db, body.text || '', { selfOwnerName: cfg.selfOwnerName, by: 'team-import' });
+          invalidateCache();
+          // 若请求了顺带探活，小批量（<= 10 个）自动异步探活；大批量交给团队轮询采集，避免瞬间打爆本机
+          if (body.probe === true && result.createdHandles.length > 0 && result.createdHandles.length <= 10) {
+            for (const h of result.createdHandles) {
+              try { markChecking(db, h); triggerProbe(h); } catch { /* 忽略单号异常 */ }
+            }
+          }
+          return send(res, 200, { ok: true, result });
+        }
+        if (action === 'add') {
+          const result = addTeamAccount(db, body, { selfOwnerName: cfg.selfOwnerName, by: 'team-page' });
+          invalidateCache();
+          if (body.probe === true) {
+            try { markChecking(db, result.handle); triggerProbe(result.handle); } catch { /* 忽略单号异常 */ }
+          }
+          return send(res, 200, { ok: true, account: result });
+        }
+        if (action === 'update') {
+          const result = updateTeamAccount(db, body.handle, body, { by: 'team-page' });
+          invalidateCache();
+          return send(res, 200, { ok: true, account: result });
+        }
+        if (action === 'batch') {
+          const result = batchUpdateTeamAccounts(db, { ...body, action: body.batchAction || 'edit' }, { by: 'team-batch' });
+          invalidateCache();
+          return send(res, 200, { ok: true, ...result });
+        }
+        if (action === 'probe') {
+          const targetRow = db.prepare('SELECT handle, list, status FROM watchlist WHERE handle=? COLLATE NOCASE').get(body.handle);
+          if (!targetRow || targetRow.status === 'removed' || targetRow.list === 'benchmark') {
+            throw new Error('团队名单里没有这个账号');
+          }
+          const checked = markChecking(db, targetRow.handle);
+          triggerProbe(checked.handle);
+          invalidateCache();
+          return send(res, 200, { ok: true, ...checked });
+        }
+        return send(res, 400, { error: '不支持的团队名单操作' });
+      } catch (error) { return send(res, 400, { error: error.message }); }
+    }
+    if (req.method === 'POST' && url.pathname === '/api/observers') {
+      const body = await readJson(req);
+      if (!body) return send(res, 400, { error: '请求格式不对' });
+      try {
+        const action = String(body.action || 'upsert');
+        if (action === 'upsert') {
+          const pool = upsertObserver(dataDir, body);
+          invalidateCache();
+          return send(res, 200, { ok: true, pool });
+        }
+        if (action === 'remove') {
+          const pool = removeObserver(dataDir, body.id);
+          invalidateCache();
+          return send(res, 200, { ok: true, pool });
+        }
+        if (action === 'reset_cooldown') {
+          const pool = resetObserverCooldown(dataDir, body.id);
+          invalidateCache();
+          return send(res, 200, { ok: true, pool });
+        }
+        if (action === 'test') {
+          const result = await testObserver({
+            dataDir,
+            id: body.id,
+            twitterBin,
+            runner: envRunner || defaultEnvRunner,
+          });
+          invalidateCache();
+          return send(res, 200, result);
+        }
+        return send(res, 400, { error: '不支持的观察号池操作' });
       } catch (error) { return send(res, 400, { error: error.message }); }
     }
     if (req.method !== 'GET') {
@@ -411,9 +610,10 @@ export function createHandler({ appRoot, dataDir, key, db, twitterBin = 'twitter
     if (url.pathname === '/api/health') return send(res, 200, { ok: true, product: 'x-matrix-monitor', empty: true });
     if (url.pathname === '/api/status') {
       const opsState = ops.getState();
-      const fp = dataFingerprint(dataDir, opsState, cacheEpoch);
+      const teamProbe = { active: probing.size > 0, seq: probeDoneSeq };
+      const fp = `${dataFingerprint(dataDir, opsState, cacheEpoch)}|p:${teamProbe.active ? 1 : 0}:${teamProbe.seq}`;
       if (statusCache.fp !== fp || !statusCache.raw) {
-        const jsonBuf = Buffer.from(JSON.stringify(statusBody(dataDir, db, opsState)), 'utf8');
+        const jsonBuf = Buffer.from(JSON.stringify(statusBody(dataDir, db, opsState, teamProbe)), 'utf8');
         statusCache = { fp, raw: jsonBuf, gz: null };
       }
       if (acceptsGzip(req) && statusCache.raw.length > 2048) {
@@ -451,6 +651,155 @@ export function createHandler({ appRoot, dataDir, key, db, twitterBin = 'twitter
     if (url.pathname === '/api/diagnostics') {
       const text = buildDiagnosticsReport({ db, dataDir, opsState: ops.getState(), now: new Date() });
       return send(res, 200, { generatedAt: new Date().toISOString(), text }, 'application/json; charset=utf-8', {}, req);
+    }
+    if (url.pathname === '/api/team/config') {
+      const now = new Date();
+      return send(res, 200, {
+        config: readTeamConfig(dataDir),
+        observers: listObserversPublic(dataDir, now),
+        ops: ops.getState(),
+      }, 'application/json; charset=utf-8', {}, req);
+    }
+    if (url.pathname === '/api/team/overview') {
+      const viewerOwner = viewerOwnerOf(req);
+      return sendCachedTeamJson(req, res, viewerOwner, url, () => {
+        const now = new Date();
+        const cfg = readTeamConfig(dataDir);
+        const range = url.searchParams.get('range') || 'this_week';
+        return {
+          config: cfg,
+          viewerOwner,
+          ...loadTeamOverview(db, { selfOwnerName: viewerOwner, range, now }),
+        };
+      });
+    }
+    if (url.pathname === '/api/team/weekly') {
+      const viewerOwner = viewerOwnerOf(req);
+      return sendCachedTeamJson(req, res, viewerOwner, url, () => {
+        const now = new Date();
+        const cfg = readTeamConfig(dataDir);
+        const weekStart = url.searchParams.get('week') || '';
+        const mode = url.searchParams.get('mode') || 'last_full';
+        return {
+          config: cfg,
+          viewerOwner,
+          ...loadTeamWeeklyReport(db, { selfOwnerName: viewerOwner, weekStart, mode, now }),
+        };
+      });
+    }
+    if (url.pathname === '/api/team/rankings') {
+      const viewerOwner = viewerOwnerOf(req);
+      return sendCachedTeamJson(req, res, viewerOwner, url, () => {
+        const now = new Date();
+        const cfg = readTeamConfig(dataDir);
+        const periodKind = url.searchParams.get('period') || 'week';
+        const periodKey = url.searchParams.get('key') || '';
+        const metric = url.searchParams.get('metric') || 'impressions';
+        const accountType = url.searchParams.get('accountType') || '';
+        return {
+          config: cfg,
+          viewerOwner,
+          ...loadTeamRankings(db, { selfOwnerName: viewerOwner, periodKind, periodKey, metric, accountType, now }),
+        };
+      });
+    }
+    if (url.pathname === '/api/team/member') {
+      const viewerOwner = viewerOwnerOf(req);
+      const owner = (url.searchParams.get('owner') || '').trim();
+      if (!owner) return send(res, 400, { error: '请提供成员名称 owner' });
+      return sendCachedTeamJson(req, res, viewerOwner, url, () => {
+        const now = new Date();
+        const cfg = readTeamConfig(dataDir);
+        const range = url.searchParams.get('range') || 'this_week';
+        const weekStart = url.searchParams.get('week') || '';
+        const monthKey = url.searchParams.get('month') || '';
+        const detail = loadTeamMemberDetail(db, {
+          selfOwnerName: viewerOwner,
+          owner,
+          range,
+          weekStart,
+          monthKey,
+          now,
+        });
+        if (!detail) return { __httpStatus: 404, body: { error: `找不到团队成员「${owner}」` } };
+        return { config: cfg, viewerOwner, ...detail };
+      });
+    }
+    if (url.pathname === '/api/team/account-posts') {
+      const viewerOwner = viewerOwnerOf(req);
+      const handle = (url.searchParams.get('handle') || '').trim();
+      if (!handle) return send(res, 400, { error: '请提供账号 handle' });
+      return sendCachedTeamJson(req, res, viewerOwner, url, () => {
+        const now = new Date();
+        const cfg = readTeamConfig(dataDir);
+        const range = url.searchParams.get('range') || 'this_week';
+        const weekStart = url.searchParams.get('week') || '';
+        const monthKey = url.searchParams.get('month') || '';
+        const sort = url.searchParams.get('sort') || 'time';
+        const limit = Number(url.searchParams.get('limit') || 100);
+        const detail = loadTeamAccountPosts(db, {
+          selfOwnerName: viewerOwner,
+          handle,
+          range,
+          weekStart,
+          monthKey,
+          sort,
+          limit,
+          now,
+        });
+        if (!detail) return { __httpStatus: 404, body: { error: `找不到团队账号 @${handle.replace(/^@+/, '')}` } };
+        return { config: cfg, viewerOwner, ...detail };
+      });
+    }
+    if (url.pathname === '/api/team/health') {
+      const viewerOwner = viewerOwnerOf(req);
+      return sendCachedTeamJson(req, res, viewerOwner, url, () => {
+        const cfg = readTeamConfig(dataDir);
+        const owner = url.searchParams.get('owner') || '';
+        const accountType = url.searchParams.get('accountType') || '';
+        return {
+          config: cfg,
+          viewerOwner,
+          ...loadTeamHealthDetail(db, { selfOwnerName: viewerOwner, owner, accountType }),
+        };
+      });
+    }
+    if (url.pathname === '/api/team/accounts') {
+      const viewerOwner = viewerOwnerOf(req);
+      return sendCachedTeamJson(req, res, viewerOwner, url, () => {
+        const cfg = readTeamConfig(dataDir);
+        return {
+          config: cfg,
+          viewerOwner,
+          ...listTeamAccounts(db, {
+            selfOwnerName: viewerOwner,
+            owner: url.searchParams.get('owner') || '',
+            accountType: url.searchParams.get('accountType') || '',
+            health: url.searchParams.get('health') || 'all',
+            search: url.searchParams.get('search') || '',
+            page: Number(url.searchParams.get('page') || 1),
+            pageSize: Number(url.searchParams.get('pageSize') || 50),
+          }),
+        };
+      });
+    }
+    if (url.pathname === '/api/team/template.csv') {
+      return send(res, 200, teamTemplateCsv(), 'text/csv; charset=utf-8', {
+        'content-disposition': 'attachment; filename="team-accounts-template.csv"',
+      }, req);
+    }
+    if (url.pathname === '/api/team/export.csv') {
+      const viewerOwner = viewerOwnerOf(req);
+      const csv = exportTeamAccountsCsv(db, {
+        selfOwnerName: viewerOwner,
+        owner: url.searchParams.get('owner') || '',
+        accountType: url.searchParams.get('accountType') || '',
+        health: url.searchParams.get('health') || 'all',
+        search: url.searchParams.get('search') || '',
+      });
+      return send(res, 200, csv, 'text/csv; charset=utf-8', {
+        'content-disposition': `attachment; filename="team-accounts-${shanghaiDate(new Date())}.csv"`,
+      }, req);
     }
     if (url.pathname === '/manifest.webmanifest') return send(res, 200, manifest(), 'application/manifest+json');
     const file = STATIC_FILES[url.pathname];
@@ -499,6 +848,7 @@ export async function startServer(options = {}) {
     key,
     db,
     twitterBin: cfg.twitterBin,
+    allowedHosts: cfg.allowedHosts,
     probeRunner: options.probeRunner,
     envRunner: options.envRunner,
     fetchImpl: options.fetchImpl,

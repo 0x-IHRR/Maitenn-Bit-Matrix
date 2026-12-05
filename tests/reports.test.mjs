@@ -22,9 +22,9 @@ function post(db, id, handle, when, impressions, kind = 'original') {
   db.prepare(`INSERT INTO post_snapshots (post_id, run_id, source, fetched_at, impressions, likes, reposts, replies, quotes, bookmarks) VALUES (?, 'r', 'A', ?, ?, 1, 2, 3, 4, 5)`).run(id, when, impressions);
 }
 
-test('三种报告的窗口按上海时间取昨天、上周和上个月', () => {
+test('三种报告的窗口按上海时间取昨天、上周（周六至周五）和上个月', () => {
   assert.deepEqual(periodBounds('day', NOW), { kind: 'day', from: '2026-11-29', until: '2026-11-30' });
-  assert.deepEqual(periodBounds('week', NOW), { kind: 'week', from: '2026-11-23', until: '2026-11-30' });
+  assert.deepEqual(periodBounds('week', NOW), { kind: 'week', from: '2026-11-21', until: '2026-11-28' });
   assert.deepEqual(periodBounds('month', NOW), { kind: 'month', from: '2026-10-01', until: '2026-11-01' });
   assert.equal(periodLabel('2026-12-01', '2026-12-08'), '12/1–12/8');
 });
@@ -48,6 +48,9 @@ test('日报、周报、月报统计发帖、浏览、两种爆款和涨粉', ()
     for (const [id, views] of [['p1', 1000], ['p2', 2000], ['p3', 3000], ['p4', 4000]]) post(db, id, 'beta', '2026-11-29T09:00:00.000Z', views);
     post(db, 'exact', 'beta', '2026-11-29T11:00:00.000Z', 200000);
     post(db, 'older', 'alpha', '2026-11-28T04:00:00.000Z', 80);
+    // 落在上周完整周（11/21 周六 ~ 11/27 周五）的帖子
+    post(db, 'wk1', 'alpha', '2026-11-26T04:00:00.000Z', 3000);
+    post(db, 'wk2', 'alpha', '2026-11-27T04:00:00.000Z', 5000);
     post(db, 'month', 'alpha', '2026-10-15T04:00:00.000Z', 210000);
     const day = buildReport(db, 'day', NOW);
     const alpha = day.rows.find(row => row.handle === 'alpha');
@@ -71,7 +74,7 @@ test('日报、周报、月报统计发帖、浏览、两种爆款和涨粉', ()
     const week = buildReport(db, 'week', NOW);
     assert.equal(typeof week.median, 'number');
     assert.ok(week.median > 0);
-    assert.equal(week.rows.find(row => row.handle === 'alpha').posts.total, 5);
+    assert.equal(week.rows.find(row => row.handle === 'alpha').posts.total, 2);
     const month = buildReport(db, 'month', NOW);
     assert.equal(month.rows.find(row => row.handle === 'alpha').viralAbsolute, 1);
     assert.equal(month.rows.find(row => row.handle === 'alpha').impressions, 210000);
@@ -118,13 +121,13 @@ test('周表爆款列只算超过 20 万，已有行不改，再次导出不重�
     const later = exportDramaSheet({ db, file, now: new Date('2026-12-07T06:00:00.000Z') });
     assert.equal(later.added, 4);
     const merged = readDramaSheet(file);
-    assert.equal(merged.weekly[0]['周期(统计窗口)'], '11/23–11/30');
+    assert.equal(merged.weekly[0]['周期(统计窗口)'], '11/21–11/28');
     assert.equal(merged.weekly[0]['爆款(>20万)'], '否');
-    assert.equal(merged.weekly[4]['周期(统计窗口)'], '11/30–12/7');
+    assert.equal(merged.weekly[4]['周期(统计窗口)'], '11/28–12/5');
     assert.equal(merged.weekly[4]['爆款(>20万)'], '否');
     const csv = fs.readFileSync(file.replace(/\.xlsx$/, '.csv'), 'utf8');
     assert.match(csv, /周期\(统计窗口\),账号/);
-    assert.match(csv, /11\/23–11\/30/);
-    assert.match(csv, /11\/30–12\/7/);
+    assert.match(csv, /11\/21–11\/28/);
+    assert.match(csv, /11\/28–12\/5/);
   } finally { db.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });

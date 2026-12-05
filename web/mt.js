@@ -36,7 +36,7 @@ function healthNotices(h) {
     return rows.length ? `<details ${level === 'bad' ? 'open' : ''}><summary><b>${label}</b><span>${rows.length} 项</span></summary>${rows.map(issue => `<div class="prow" role="${level === 'bad' ? 'alert' : 'status'}"><span class="st-chip ${chipState}"><i>${level === 'bad' ? '!' : 'i'}</i>${level === 'bad' ? '待处理' : '提示'}</span><span>${esc(issue.text)}</span></div>`).join('')}</details>` : '';
   }).join('')}</div>`;
 }
-function statusLights(O) {
+function statusLights(O, mode = 'personal') {
   const runs = O.runs || [];
   const lastRun = runs[0] || null;
   const isRunning = Boolean(O.ops?.running);
@@ -51,8 +51,8 @@ function statusLights(O) {
     const sameDay = pick(nowP, 'month') === pick(runP, 'month') && pick(nowP, 'day') === pick(runP, 'day');
     return sameDay ? `${pick(runP, 'hour')}:${pick(runP, 'minute')}` : when(runIso);
   })();
-  const sched = O.syncSchedule || { matrix: ['09:30', '21:30'], benchmark: ['10:00'] };
-  const schedHint = `每日定时采集：矩阵 ${(sched.matrix || []).join(' / ') || '未设'}${sched.benchmark?.length ? ` · 对标 ${sched.benchmark.join(' / ')}` : ''}`;
+  const sched = O.syncSchedule || { matrix: ['09:30', '21:30'], benchmark: ['10:00'], team: [] };
+  const schedHint = `每日定时采集：矩阵 ${(sched.matrix || []).join(' / ') || '未设'}${sched.benchmark?.length ? ` · 对标 ${sched.benchmark.join(' / ')}` : ''}${sched.team?.length ? ` · 团队 ${sched.team.join(' / ')}` : ''}`;
   const runState = isRunning
     ? ['ok', '采集中…', '后台正在执行只读采集，完成后页面将自动刷新']
     : !lastRun ? ['warn', '尚未采集', `采集通道待运行：尚未执行过采集任务\n${schedHint}`]
@@ -60,7 +60,22 @@ function statusLights(O) {
         : lastRun.status === 'partial' ? ['warn', `更新 ${shortRunTime || '部分'}`, `采集通道部分完成\n最近运行：${when(runIso)}（${ago(runIso)}）${lastRun.note ? `\n说明：${lastRun.note}` : ''}\n${schedHint}`]
           : ['bad', `采集异常`, `采集通道异常\n最近失败：${when(runIso)}（${ago(runIso)}）${lastRun.note ? `\n原因：${lastRun.note}` : ''}\n${schedHint}`];
 
-  const myRows = (O.matrixViews?.['7d']?.rows || O.matrix || []).filter(r => r.list !== 'benchmark');
+  if (mode === 'team') {
+    const pool = O.observers || { mode: 'local_chrome', total: 0, readyCount: 0, items: [] };
+    const expiredCount = (pool.items || []).filter(i => i.state === 'auth_expired').length;
+    const poolCls = expiredCount > 0 ? 'bad' : (pool.mode === 'pool' && pool.readyCount === 0 ? 'warn' : 'ok');
+    const poolText = expiredCount > 0
+      ? `观察号过期 ${expiredCount}`
+      : (pool.mode === 'pool' ? `观察号池 ${pool.readyCount}/${pool.total}` : '本机采集通道');
+    const poolTip = expiredCount > 0
+      ? `有 ${expiredCount} 个只读观察号会话已过期，请点击前往系统页更新 Cookie`
+      : (pool.mode === 'pool' ? `多观察号轮询池已启用（可用 ${pool.readyCount} / 总 ${pool.total}）` : '当前使用本机 Chrome 登录会话；可在系统页添加观察号轮询池');
+    return `<span class="light ok" data-tip="守护服务运行中&#10;本机常驻监控服务在线">守护服务</span>`
+      + `<a class="light ${runState[0]}" href="#/system" data-tip="${esc(runState[2])}">${esc(runState[1])}</a>`
+      + `<a class="light ${poolCls}" href="#/system" data-tip="${esc(poolTip)}">${esc(poolText)}</a>`;
+  }
+
+  const myRows = (O.matrixViews?.['7d']?.rows || O.matrix || []).filter(r => r.list === 'matrix');
   const total = myRows.length;
   let badCnt = 0;
   let warnCnt = 0;
@@ -80,25 +95,38 @@ function statusLights(O) {
     + `<a class="light ${accCls}" href="#/matrix" data-tip="${esc(accTip)}">${esc(accText)}</a>`
     + healthLight(O.health || {});
 }
-function topbar(O, on) {
+function topbar(O, on, mode = 'personal') {
   const now = new Date();
   const weekName = { Sun: '日', Mon: '一', Tue: '二', Wed: '三', Thu: '四', Fri: '五', Sat: '六' };
   const week = weekName[new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Shanghai', weekday: 'short' }).format(now)] || '';
   const parts = shanghaiParts(now);
   const pick = (type) => parts.find(item => item.type === type).value;
-  const nav = [
-    ['#/screen', '大屏', 'screen'],
-    ['#/matrix', '矩阵', 'matrix'],
-    ['#/traffic', '复盘', 'traffic'],
-    ['#/calendar', '日历', 'calendar'],
-    ['#/watchlist', '账号', 'watchlist'],
-    ['#/system', '系统', 'system'],
-  ];
-  const unread = O.reminders?.unreadCount || 0;
-  const bell = `<button class="bell-btn" id="bell-btn" type="button" title="定时工作提醒" aria-label="定时工作提醒"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>${unread > 0 ? `<span class="bell-dot">${unread > 9 ? '9+' : unread}</span>` : ''}</button>`;
-  return `<div class="top"><a class="logo" href="#/screen">X 矩阵数据监控</a><div class="nav">${nav.map(([href, text, key]) => `<a class="${key === on ? 'on' : ''}" href="${href}">${text}</a>`).join('')}</div>
-    <div class="lights">${statusLights(O)}</div>
-    ${bell}
+  const isTeam = mode === 'team';
+  const nav = isTeam
+    ? [
+      ['#/team/overview', '总览', 'team-overview'],
+      ['#/team/weekly', '周报', 'team-weekly'],
+      ['#/team/rankings', '排行', 'team-rankings'],
+      ['#/team/accounts', '团队名单', 'team-accounts'],
+      ['#/system', '系统', 'system'],
+    ]
+    : [
+      ['#/screen', '大屏', 'screen'],
+      ['#/matrix', '矩阵', 'matrix'],
+      ['#/traffic', '复盘', 'traffic'],
+      ['#/calendar', '日历', 'calendar'],
+      ['#/watchlist', '账号', 'watchlist'],
+      ['#/system', '系统', 'system'],
+    ];
+  const logoHref = isTeam ? '#/team/overview' : '#/screen';
+  const logoBadge = isTeam ? '<span class="ws-logo-tag">团队</span>' : '';
+  const switcher = `<div class="ws-switch" role="group" aria-label="切换个人版或团队版">`
+    + `<button type="button" class="${!isTeam ? 'on' : ''}" data-ws-mode="personal" title="切换到个人矩阵看板">个人</button>`
+    + `<button type="button" class="${isTeam ? 'on' : ''}" data-ws-mode="team" title="切换到团队数据看板">团队</button>`
+    + `</div>`;
+  return `<div class="top"><a class="logo" href="${logoHref}">X 矩阵数据监控${logoBadge}</a><div class="nav">${nav.map(([href, text, key]) => `<a class="${key === on ? 'on' : ''}" href="${href}">${text}</a>`).join('')}</div>
+    <div class="lights">${statusLights(O, mode)}</div>
+    ${switcher}
     <div class="clock"><small>${Number(pick('month'))}/${Number(pick('day'))} 周${week}</small>${pick('hour')}:${pick('minute')}</div>
     </div>`;
 }
