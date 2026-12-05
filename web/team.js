@@ -23,6 +23,7 @@
       week: '',
       month: '',
       postSort: 'time', // 'time' | 'impressions'
+      ownersCache: [],
     },
 
     overviewRange: 'this_week',
@@ -69,6 +70,21 @@
       slot.pendingKey = '';
     }
     if (state.drawer.open) syncDrawer();
+  }
+
+  function cancelPending() {
+    if (searchTimer) {
+      clearTimeout(searchTimer);
+      searchTimer = null;
+    }
+    for (const slot of Object.values(state.slots)) {
+      slot.reqSeq += 1;
+      slot.pendingKey = '';
+    }
+  }
+
+  function hasUnsavedForm() {
+    return Boolean(state.addOpen || state.editingHandle || state.importOpen || state.acctSelected.size > 0);
   }
 
   function hasPendingProbe() {
@@ -159,6 +175,9 @@
   }
 
   function healthChip(row) {
+    if (row.status === 'checking') {
+      return `<span class="st-chip running" data-tip="正在后台核验账号状态与粉丝数…"><i class="spin-dot"></i>检测中…</span>`;
+    }
     const map = {
       active: ['published', '✓', '正常运营'],
       warming: ['scheduled', '养', '养号中'],
@@ -845,7 +864,7 @@
             <span class="tm-post-time strong">${esc(formatPostTime(p.createdAt))}</span>
             <span class="b-tag">${esc(postKindLabel(p.kind))}</span>
             <span style="margin-left:auto;display:inline-flex;align-items:center;gap:10px">
-              ${a.isPersonal ? `<a class="tm-ext-a" href="#/post/${encodeURIComponent(p.postId)}" title="查看个人版单帖采样曲线">采样曲线</a>` : ''}
+              ${a.isPersonal ? `<a class="tm-ext-a" href="#/post/${encodeURIComponent(p.postId)}" data-tm-dr-close="1" title="查看个人版单帖采样曲线">采样曲线</a>` : ''}
               ${postHref ? `<a class="tm-ext-a" href="${postHref}" target="_blank" rel="noopener noreferrer">去 X 看原帖 ↗</a>` : ''}
             </span>
           </div>
@@ -923,7 +942,10 @@
     const slot = loadSlot('member', k, `/api/team/member?${qs.toString()}`, () => syncDrawer());
     const d = slot.loadedKey === k ? slot.data : null;
 
-    const owners = d?.availableOwners || [dr.owner].filter(Boolean);
+    if (d?.availableOwners?.length) dr.ownersCache = d.availableOwners;
+    const owners = d?.availableOwners?.length
+      ? d.availableOwners
+      : (dr.ownersCache?.length ? dr.ownersCache : [dr.owner].filter(Boolean));
     const ownerSelect = owners.length > 1
       ? `<select class="tm-sel tm-dr-owner-sel" id="tm-md-owner" aria-label="切换成员">${owners.map(o => `<option value="${esc(o)}" ${o === dr.owner ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>`
       : '';
@@ -1247,9 +1269,14 @@
     const inv = d.inventory || {};
     const tot = d.totals || {};
 
+    const breakdownTags = [
+      ...(inv.frozenBreakdown || []).map(b => `<button type="button" class="tm-tag" data-tm-jump-health="frozen" style="cursor:pointer;border:1px solid rgba(220,38,38,.22);color:var(--crit);background:rgba(220,38,38,.06)" title="点击前往团队名单查看冻结账号">${esc(b.reason)} ${fmt(b.count)}</button>`),
+      ...(inv.abnormalBreakdown || []).map(b => `<button type="button" class="tm-tag" data-tm-jump-health="abnormal" style="cursor:pointer;border:1px solid rgba(217,119,6,.24);color:var(--warn);background:rgba(245,158,11,.08)" title="点击前往团队名单查看异常预警账号">${esc(b.reason)} ${fmt(b.count)}</button>`),
+    ].join('');
+
     const invCards = `<div class="grid g4">
       <div class="panel tile accent-blue"><div class="lab">账号盘点（总 / 正常 / 新增）</div><div class="val">${fmt(inv.total)}</div><div class="dl">正常 ${fmt(inv.active)}（${inv.activeRate ?? 0}%）· 养号 ${fmt(inv.warming)} · 新增 +${fmt(inv.newAccounts)}</div></div>
-      <div class="panel tile accent-red"><div class="lab">冻结账号 / 占比</div><div class="val">${fmt(inv.frozen)} <span style="font-size:18px;font-weight:600;color:var(--crit)">${inv.frozenRate ?? 0}%</span></div><div class="dl">异常预警（非冻结）${fmt(inv.abnormal)} 个 · 上周新增 ${fmt(inv.prevNewAccounts)}</div></div>
+      <div class="panel tile accent-red"><div class="lab">冻结账号 / 占比</div><div class="val">${fmt(inv.frozen)} <span style="font-size:18px;font-weight:600;color:var(--crit)">${inv.frozenRate ?? 0}%</span></div><div class="dl">异常预警（非冻结）${fmt(inv.abnormal)} 个 · 上周新增 ${fmt(inv.prevNewAccounts)}</div>${breakdownTags ? `<div class="tm-tags" style="margin-top:6px">${breakdownTags}</div>` : ''}</div>
       <div class="panel tile accent-amber"><div class="lab">周曝光 / 较上周环比</div><div class="val">${tot.impressions == null ? '未获取' : fmt(tot.impressions)}</div><div class="dl">${momChip(tot.mom?.impressions, { showDelta: true }) || '上期无对照'} · 周发布 ${fmt(tot.postsCount)} ${momChip(tot.mom?.postsCount)}</div></div>
       <div class="panel tile accent-green"><div class="lab">周涨粉 / 较上周环比</div><div class="val">${tot.followerGrowth == null ? '未获取' : sgn(tot.followerGrowth)}</div><div class="dl">${momChip(tot.mom?.followerGrowth, { showDelta: true }) || '上期无对照'} · 单号均曝光 ${tot.avgImpressions == null ? '–' : fmt(tot.avgImpressions)}</div></div>
     </div>`;
@@ -1497,6 +1524,7 @@
     if (state.acctSearch.trim()) qs.set('search', state.acctSearch.trim());
     const slot = loadSlot('accounts', k, `/api/team/accounts?${qs.toString()}`, rerender);
     const d = slot.data;
+    const isStale = slot.loadedKey !== k;
     const defaultOwner = d?.viewerOwner || d?.config?.selfOwnerName || S?.teamConfig?.selfOwnerName || '我';
 
     const topActions = `<div class="tm-bar">
@@ -1540,7 +1568,8 @@
     </div>` : '';
 
     const pageRows = d.rows || [];
-    const allPageChecked = pageRows.length > 0 && pageRows.every(r => state.acctSelected.has(r.handle));
+    const selectableRows = pageRows.filter(r => r.status !== 'removed');
+    const allPageChecked = !isStale && selectableRows.length > 0 && selectableRows.every(r => state.acctSelected.has(r.handle));
     const tbody = pageRows.map(r => {
       const checked = state.acctSelected.has(r.handle);
       const tagsHtml = (r.tags || []).map(t => `<span class="tm-tag">${esc(t)}</span>`).join('');
@@ -1551,7 +1580,7 @@
         : accountLinkCell(r, '', { range: 'this_week' });
       const ownerCell = isRemoved ? `<span style="color:var(--t2)">${esc(r.owner)}</span>` : ownerLink(r.owner, { range: 'this_week' });
       const mainRow = `<tr>
-        <td style="width:32px"><input type="checkbox" data-tm-sel="${esc(r.handle)}" ${checked ? 'checked' : ''}></td>
+        <td style="width:32px"><input type="checkbox" data-tm-sel="${esc(r.handle)}" ${checked ? 'checked' : ''} ${isRemoved || isStale ? 'disabled' : ''}></td>
         <td>${acctCell}</td>
         <td>${ownerCell}</td>
         <td>${Editorial.groupPill(r.accountType)}</td>
@@ -1578,19 +1607,20 @@
             <option value="warming">设为养号中</option>
             <option value="suspended">设为冻结/封禁</option>
             <option value="dead">设为已停用</option>
-            <option value="paused">设为暂搁</option>
+            ${r.isPersonal ? '' : '<option value="paused">设为暂搁</option>'}
           </select></label>
           <label>备注<input class="tm-inp" id="tm-ed-note" value="${esc(r.note)}" style="min-width:0"></label>
           <div><button type="button" class="btn pri" id="tm-ed-save" data-handle="${esc(r.handle)}" style="width:100%">保存修改</button></div>
         </div>
+        ${r.isPersonal ? '<div class="fine" style="margin:6px 0 0">提示：该账号属于你的个人矩阵，暂停/移出请前往个人版操作；若仅需从团队统计中移除，请勾选后使用「批量移出团队」（仅解除关联）。</div>' : ''}
       </td></tr>`;
     }).join('') || '<tr><td colspan="9"><div class="empty" style="height:16vh">当前筛选条件下没有账号</div></td></tr>';
 
     const pager = `<div class="tm-pager">
-      <span>共 ${fmt(d.total)} 个账号 · 第 ${d.page} / ${d.totalPages} 页</span>
+      <span>共 ${fmt(d.total)} 个账号 · 第 ${d.page} / ${d.totalPages} 页${isStale ? ' · 正在更新列表…' : ''}</span>
       <div style="display:flex;gap:6px">
-        <button type="button" class="btn" data-tm-page="${d.page - 1}" ${d.page <= 1 ? 'disabled' : ''}>上一页</button>
-        <button type="button" class="btn" data-tm-page="${d.page + 1}" ${d.page >= d.totalPages ? 'disabled' : ''}>下一页</button>
+        <button type="button" class="btn" data-tm-page="${d.page - 1}" ${d.page <= 1 || isStale ? 'disabled' : ''}>上一页</button>
+        <button type="button" class="btn" data-tm-page="${d.page + 1}" ${d.page >= d.totalPages || isStale ? 'disabled' : ''}>下一页</button>
       </div>
     </div>`;
 
@@ -1608,8 +1638,8 @@
         </div>
         ${slot.error ? `<div class="fine" style="color:var(--crit);margin-bottom:8px">刷新失败：${esc(slot.error)} <button type="button" class="btn" data-tm-retry="accounts" style="padding:2px 8px;font-size:12px">重试</button></div>` : ''}
         ${batchBar}
-        <div class="tw"><table><thead><tr>
-          <th style="width:32px"><input type="checkbox" id="tm-sel-all" ${allPageChecked ? 'checked' : ''}></th>
+        <div class="tw" style="${isStale ? 'opacity:.55;pointer-events:none;transition:opacity .12s' : ''}"><table><thead><tr>
+          <th style="width:32px"><input type="checkbox" id="tm-sel-all" ${allPageChecked ? 'checked' : ''} ${selectableRows.length === 0 || isStale ? 'disabled' : ''}></th>
           <th>账号</th><th>归属成员</th><th>账号类型</th><th>状态</th><th>入组日期</th><th>标签</th><th>备注</th><th style="text-align:right">操作</th>
         </tr></thead><tbody>${tbody}</tbody></table></div>
         ${pager}
@@ -1799,6 +1829,18 @@
     if (rkMetric) { state.rankMetric = rkMetric.dataset.tmRkMetric; render(); return true; }
     const rkTab = t.closest('[data-tm-rk-tab]');
     if (rkTab) { state.rankTab = rkTab.dataset.tmRkTab; render(); return true; }
+    const jumpHealth = t.closest('[data-tm-jump-health]');
+    if (jumpHealth) {
+      state.acctHealth = jumpHealth.dataset.tmJumpHealth || 'all';
+      state.acctOwner = 'all';
+      state.acctType = 'all';
+      state.acctSearch = '';
+      state.acctPage = 1;
+      state.acctSelected.clear();
+      if (location.hash !== '#/team/accounts') location.hash = '#/team/accounts';
+      else render();
+      return true;
+    }
     const acHealth = t.closest('[data-tm-ac-health]');
     if (acHealth) {
       state.acctHealth = acHealth.dataset.tmAcHealth;
@@ -1974,6 +2016,9 @@
           frozenCheckDays: Number($('#tm-cfg-frozen')?.value || 7),
         });
         toast('已保存团队配置');
+        state.overviewFilterOwner = 'all';
+        state.weeklyFilterOwner = 'all';
+        state.acctOwner = 'all';
         invalidate();
         await load();
       } catch (err) { toast(err.message); }
@@ -2068,13 +2113,17 @@
     if (t.id === 'tm-ac-owner') { state.acctOwner = t.value; state.acctPage = 1; state.acctSelected.clear(); render(); return true; }
     if (t.id === 'tm-ac-type') { state.acctType = t.value; state.acctPage = 1; state.acctSelected.clear(); render(); return true; }
     if (t.id === 'tm-sel-all') {
-      const rows = state.slots.accounts.data?.rows || [];
+      const curKey = `${state.acctOwner}|${state.acctType}|${state.acctHealth}|${state.acctSearch}|${state.acctPage}`;
+      if (state.slots.accounts.loadedKey !== curKey) return true;
+      const rows = (state.slots.accounts.data?.rows || []).filter(r => r.status !== 'removed');
       if (t.checked) rows.forEach(r => state.acctSelected.add(r.handle));
       else rows.forEach(r => state.acctSelected.delete(r.handle));
       render();
       return true;
     }
     if (t.dataset?.tmSel) {
+      const curKey = `${state.acctOwner}|${state.acctType}|${state.acctHealth}|${state.acctSearch}|${state.acctPage}`;
+      if (state.slots.accounts.loadedKey !== curKey) return true;
       if (t.checked) state.acctSelected.add(t.dataset.tmSel);
       else state.acctSelected.delete(t.dataset.tmSel);
       render();
@@ -2125,6 +2174,8 @@
 
   window.TeamUI = {
     invalidate,
+    cancelPending,
+    hasUnsavedForm,
     hasPendingProbe,
     renderOverview,
     renderWeekly,

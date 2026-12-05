@@ -50,6 +50,7 @@ function setWorkspaceMode(mode, { navigate = true } = {}) {
   try { localStorage.setItem('xm_workspace_mode', workspaceMode); } catch { /* 忽略隐私模式限制 */ }
   window.TeamUI?.closeDrawer?.();
   if (workspaceMode === 'team') window.TeamUI?.invalidate();
+  else window.TeamUI?.cancelPending?.();
   if (!navigate) return;
   const target = workspaceMode === 'team' ? '#/team/overview' : '#/screen';
   if (location.hash !== target) location.hash = target;
@@ -350,9 +351,9 @@ function watchChip(row) {
   const needTip = !['ok', 'removed'].includes(row.status);
   if (needTip) {
     const lines = [row.detail || (row.status === 'pending' ? '尚未完成首次检测，可点击右侧「检测」立即核验' : (row.status === 'warming' ? '养号阶段，持续监控数据' : (row.status === 'archived' ? '已归档，保留历史数据，随时可恢复' : (row.status === 'paused' ? '已暂搁，保留历史数据，随时可恢复' : `当前状态：${label}`))))];
-    return `<span class="st-chip ${cls} anom-chip" tabindex="0" data-tip-title="${esc(label)}" data-tip-level="${tipLevel}" data-tip-lines="${esc(JSON.stringify(lines))}"><i>${mark}</i>${label}</span>`;
+    return `<span class="st-chip ${cls} anom-chip" tabindex="0" data-tip-title="${esc(label)}" data-tip-level="${tipLevel}" data-tip-lines="${esc(JSON.stringify(lines))}"><i>${mark}</i>${esc(label)}</span>`;
   }
-  return `<span class="st-chip ${cls}"><i>${mark}</i>${label}</span>`;
+  return `<span class="st-chip ${cls}"><i>${mark}</i>${esc(label)}</span>`;
 }
 function vWatchlist() {
   const allRows = (S.watchlist || []).slice().sort((a, b) => {
@@ -803,8 +804,8 @@ function vSystem() {
   const mcpAgentPrompt = `请帮我把本地的「X 矩阵数据监控」MCP 服务接入到当前 AI 客户端（如 Claude Desktop / Cursor / Codex / T3 Code）：\n1. 在 MCP 配置中加入以下 stdio 服务（仅读取本机数据库与生成运营建议，不执行任何 X 平台写操作）：\n${mcpJson}\n2. 接入后调用一次 get_matrix_overview 校验连通性，并说明当前矩阵账号近 7 天曝光与环比变化。\n注意：主盘工具默认只返回矩阵账号，如需对照参考对标，请使用 compare_benchmarks 工具独立分析，不要将对标账号混入主盘汇总。`;
   const mcpToolsHtml = (mcpInfo.tools || []).map(t => `<div class="mcp-tool"><code>${esc(t.name)}</code><span>${esc(t.description)}</span></div>`).join('');
 
-  const syncSched = S.syncSchedule || { matrix: ['09:30', '21:30'], benchmark: ['10:00'], defaultMatrix: ['09:30', '21:30'], defaultBenchmark: ['10:00'], isDefault: true };
-  const schedSummary = `矩阵 ${(syncSched.matrix || []).join(' / ') || '未设'} · 对标 ${(syncSched.benchmark || []).join(' / ') || '关闭'}${syncSched.isDefault ? '（默认）' : '（自定义）'}`;
+  const syncSched = S.syncSchedule || { matrix: ['09:30', '21:30'], benchmark: ['10:00'], team: [], defaultMatrix: ['09:30', '21:30'], defaultBenchmark: ['10:00'], defaultTeam: [], isDefault: true };
+  const schedSummary = `矩阵 ${(syncSched.matrix || []).join(' / ') || '未设'} · 对标 ${(syncSched.benchmark || []).join(' / ') || '关闭'}${syncSched.team?.length ? ` · 团队 ${syncSched.team.join(' / ')}` : ''}${syncSched.isDefault ? '（默认）' : '（自定义）'}`;
 
   return `${healthNotices(S.health || {})}
     <div class="grid g4" style="margin-top:4px">${tile('守护服务', '运行中', '本机常驻监控', 'accent-green')}${tile('Twitter CLI', esc(cliTileVal), esc(cliTileSub), 'accent-blue')}${tile('今日采集调用', quotaVal, quotaSub, 'accent-indigo')}${tile('Telegram 通知', tg.enabled ? '已启用' : '未启用', tg.hasToken ? '已保存 Token' : '尚未配置', 'accent-amber')}</div>
@@ -836,6 +837,7 @@ function vSystem() {
           <div class="grid2">
             <div><label class="lab" for="sched-matrix">矩阵账号采集时段（1–8 档）</label><input class="inp" id="sched-matrix" value="${esc((syncSched.matrix || []).join(', '))}" placeholder="09:30, 21:30"></div>
             <div><label class="lab" for="sched-bench">参考对标采集时段（0–4 档，留空不自动抓对标）</label><input class="inp" id="sched-bench" value="${esc((syncSched.benchmark || []).join(', '))}" placeholder="10:00"></div>
+            <div style="grid-column:1/-1"><label class="lab" for="sched-team">团队账号采集时段（0–6 档，留空则仅手动触发）</label><input class="inp" id="sched-team" value="${esc((syncSched.team || []).join(', '))}" placeholder="例如：11:00, 22:00（与个人矩阵配额独立隔离）"></div>
           </div>
           <div class="btns" style="margin-top:10px"><button class="btn pri" type="button" id="sched-save">保存并同步定时任务</button></div>
         </div>
@@ -982,6 +984,7 @@ function vSystem() {
         <div class="sys-scroll">
           ${(syncSched.matrix || []).map(t => `<div class="prow"><b>每天 ${esc(t)}</b><span>自动采集矩阵账号，刷新粉丝与帖子数据</span></div>`).join('')}
           ${(syncSched.benchmark || []).map(t => `<div class="prow"><b>每天 ${esc(t)}</b><span>自动采集参考对标号数据</span></div>`).join('')}
+          ${(syncSched.team || []).map(t => `<div class="prow"><b>每天 ${esc(t)}</b><span>自动采集团队账号（独立配额 + LRU 轮转）</span></div>`).join('')}
           <div class="prow"><b>每 1 分钟</b><span>服务端自动核对名单变更与每日数据库增量备份</span></div>
         </div>
       </div>
@@ -1031,6 +1034,7 @@ function renderReminderModal() {
 }
 
 function isEditingForm() {
+  if (window.TeamUI?.hasUnsavedForm?.()) return true;
   const ae = document.activeElement;
   return Boolean(ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName) && /^(wl|kpi|tg|ai|rem|sched|tm|obs)-/.test(ae.id || ''));
 }
@@ -1082,15 +1086,17 @@ function render() {
       try { nextEl.setSelectionRange(focusKeep.start ?? nextEl.value.length, focusKeep.end ?? nextEl.value.length); } catch { /* 忽略 */ }
     }
   }
+  syncProbePoll();
 }
 function syncProbePoll() {
   const needPoll = (S?.watchlist || []).some(item => item.status === 'checking')
     || Boolean(S?.ops?.running)
+    || Boolean(S?.teamProbe?.active)
     || Boolean(window.TeamUI?.hasPendingProbe?.());
   if (needPoll && !probePollTimer) {
     probePollTimer = setInterval(() => {
       if (document.hidden || isEditingForm()) return;
-      if (window.TeamUI?.hasPendingProbe?.()) window.TeamUI.invalidate();
+      if (S?.teamProbe?.active || window.TeamUI?.hasPendingProbe?.()) window.TeamUI?.invalidate();
       load();
     }, 2000);
   } else if (!needPoll && probePollTimer) {
@@ -1102,7 +1108,7 @@ let lastRunSig = '';
 async function load() {
   try {
     const next = await api('/api/status');
-    const sig = `${next.runs?.[0]?.run_id || ''}|${next.ops?.finishedAt || ''}`;
+    const sig = `${next.runs?.[0]?.run_id || ''}|${next.ops?.finishedAt || ''}|${next.teamProbe?.seq ?? 0}`;
     if (lastRunSig && sig !== lastRunSig) {
       postCache.clear();
       calCache.clear();
@@ -1347,6 +1353,7 @@ document.addEventListener('click', async (event) => {
         action: 'schedule',
         matrix: $('#sched-matrix')?.value || '',
         benchmark: $('#sched-bench')?.value || '',
+        team: $('#sched-team')?.value ?? '',
       });
       toast(res.message || '已保存定时采集时段');
       await load();

@@ -127,7 +127,7 @@ function aiPublicStatus(dataDir) {
   };
 }
 
-function statusBody(dataDir, db, opsState = null) {
+function statusBody(dataDir, db, opsState = null, teamProbe = null) {
   const tunnel = readTunnel(dataDir);
   const now = new Date();
   const posts60 = loadPosts(db, now, { days: 60 });
@@ -203,6 +203,7 @@ function statusBody(dataDir, db, opsState = null) {
     syncSchedule: readSyncSchedule(dataDir),
     teamConfig: readTeamConfig(dataDir),
     observers: listObserversPublic(dataDir, now),
+    teamProbe: teamProbe || { active: false, seq: 0 },
     ops: opsState || { running: false, task: '', startedAt: '', finishedAt: '', lastResult: null, lastError: '', env: null },
     briefing: readBriefing(dataDir),
     reports: reportsFor(db, now),
@@ -289,12 +290,50 @@ export function createHandler({ appRoot, dataDir, key, db, twitterBin = 'twitter
   const probing = new Set();
   const probeQueue = [];
   let probeWorkerActive = false;
+  let probeDoneSeq = 0;
   const staticCache = new Map();
   let cacheEpoch = 0;
   let statusCache = { fp: '', raw: null, gz: null };
+  const teamCache = new Map();
+  const TEAM_CACHE_MAX = 40;
   const invalidateCache = () => {
     cacheEpoch += 1;
     statusCache = { fp: '', raw: null, gz: null };
+    teamCache.clear();
+  };
+  const sendCachedTeamJson = (req, res, viewerOwner, url, computeFn) => {
+    try {
+      const fp = dataFingerprint(dataDir, ops.getState(), cacheEpoch);
+      const cacheKey = `${fp}|${viewerOwner}|${url.pathname}${url.search}`;
+      let entry = teamCache.get(cacheKey);
+      if (entry) {
+        // LRU 刷新位置
+        teamCache.delete(cacheKey);
+        teamCache.set(cacheKey, entry);
+      } else {
+        const result = computeFn();
+        if (result && result.__httpStatus) {
+          return send(res, result.__httpStatus, result.body, 'application/json; charset=utf-8', {}, req);
+        }
+        const raw = Buffer.from(JSON.stringify(result), 'utf8');
+        entry = { raw, gz: null };
+        if (teamCache.size >= TEAM_CACHE_MAX) {
+          const oldest = teamCache.keys().next().value;
+          if (oldest !== undefined) teamCache.delete(oldest);
+        }
+        teamCache.set(cacheKey, entry);
+      }
+      if (acceptsGzip(req) && entry.raw.length > 2048) {
+        if (!entry.gz) entry.gz = zlib.gzipSync(entry.raw, { level: 6 });
+        res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'content-encoding': 'gzip', vary: 'Accept-Encoding', ...SECURITY });
+        res.end(entry.gz);
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', ...SECURITY });
+      res.end(entry.raw);
+    } catch (error) {
+      return send(res, 400, { error: error.message });
+    }
   };
   const ops = createOpsController({ db, dataDir, twitterBin, envRunner, onDone: invalidateCache });
   // 轻量串行队列：避免批量导入触发探活时多路并发争抢观察号池文件与本地 CLI
@@ -316,6 +355,7 @@ export function createHandler({ appRoot, dataDir, key, db, twitterBin = 'twitter
       .finally(() => {
         probing.delete(next.keyLower);
         probeWorkerActive = false;
+        probeDoneSeq += 1;
         invalidateCache();
         if (probeQueue.length) drainProbeQueue();
       });
@@ -570,9 +610,10 @@ export function createHandler({ appRoot, dataDir, key, db, twitterBin = 'twitter
     if (url.pathname === '/api/health') return send(res, 200, { ok: true, product: 'x-matrix-monitor', empty: true });
     if (url.pathname === '/api/status') {
       const opsState = ops.getState();
-      const fp = dataFingerprint(dataDir, opsState, cacheEpoch);
+      const teamProbe = { active: probing.size > 0, seq: probeDoneSeq };
+      const fp = `${dataFingerprint(dataDir, opsState, cacheEpoch)}|p:${teamProbe.active ? 1 : 0}:${teamProbe.seq}`;
       if (statusCache.fp !== fp || !statusCache.raw) {
-        const jsonBuf = Buffer.from(JSON.stringify(statusBody(dataDir, db, opsState)), 'utf8');
+        const jsonBuf = Buffer.from(JSON.stringify(statusBody(dataDir, db, opsState, teamProbe)), 'utf8');
         statusCache = { fp, raw: jsonBuf, gz: null };
       }
       if (acceptsGzip(req) && statusCache.raw.length > 2048) {
@@ -620,52 +661,58 @@ export function createHandler({ appRoot, dataDir, key, db, twitterBin = 'twitter
       }, 'application/json; charset=utf-8', {}, req);
     }
     if (url.pathname === '/api/team/overview') {
-      const now = new Date();
-      const cfg = readTeamConfig(dataDir);
       const viewerOwner = viewerOwnerOf(req);
-      const range = url.searchParams.get('range') || 'this_week';
-      return send(res, 200, {
-        config: cfg,
-        viewerOwner,
-        ...loadTeamOverview(db, { selfOwnerName: viewerOwner, range, now }),
-      }, 'application/json; charset=utf-8', {}, req);
+      return sendCachedTeamJson(req, res, viewerOwner, url, () => {
+        const now = new Date();
+        const cfg = readTeamConfig(dataDir);
+        const range = url.searchParams.get('range') || 'this_week';
+        return {
+          config: cfg,
+          viewerOwner,
+          ...loadTeamOverview(db, { selfOwnerName: viewerOwner, range, now }),
+        };
+      });
     }
     if (url.pathname === '/api/team/weekly') {
-      const now = new Date();
-      const cfg = readTeamConfig(dataDir);
       const viewerOwner = viewerOwnerOf(req);
-      const weekStart = url.searchParams.get('week') || '';
-      const mode = url.searchParams.get('mode') || 'last_full';
-      return send(res, 200, {
-        config: cfg,
-        viewerOwner,
-        ...loadTeamWeeklyReport(db, { selfOwnerName: viewerOwner, weekStart, mode, now }),
-      }, 'application/json; charset=utf-8', {}, req);
+      return sendCachedTeamJson(req, res, viewerOwner, url, () => {
+        const now = new Date();
+        const cfg = readTeamConfig(dataDir);
+        const weekStart = url.searchParams.get('week') || '';
+        const mode = url.searchParams.get('mode') || 'last_full';
+        return {
+          config: cfg,
+          viewerOwner,
+          ...loadTeamWeeklyReport(db, { selfOwnerName: viewerOwner, weekStart, mode, now }),
+        };
+      });
     }
     if (url.pathname === '/api/team/rankings') {
-      const now = new Date();
-      const cfg = readTeamConfig(dataDir);
       const viewerOwner = viewerOwnerOf(req);
-      const periodKind = url.searchParams.get('period') || 'week';
-      const periodKey = url.searchParams.get('key') || '';
-      const metric = url.searchParams.get('metric') || 'impressions';
-      const accountType = url.searchParams.get('accountType') || '';
-      return send(res, 200, {
-        config: cfg,
-        viewerOwner,
-        ...loadTeamRankings(db, { selfOwnerName: viewerOwner, periodKind, periodKey, metric, accountType, now }),
-      }, 'application/json; charset=utf-8', {}, req);
+      return sendCachedTeamJson(req, res, viewerOwner, url, () => {
+        const now = new Date();
+        const cfg = readTeamConfig(dataDir);
+        const periodKind = url.searchParams.get('period') || 'week';
+        const periodKey = url.searchParams.get('key') || '';
+        const metric = url.searchParams.get('metric') || 'impressions';
+        const accountType = url.searchParams.get('accountType') || '';
+        return {
+          config: cfg,
+          viewerOwner,
+          ...loadTeamRankings(db, { selfOwnerName: viewerOwner, periodKind, periodKey, metric, accountType, now }),
+        };
+      });
     }
     if (url.pathname === '/api/team/member') {
-      const now = new Date();
-      const cfg = readTeamConfig(dataDir);
       const viewerOwner = viewerOwnerOf(req);
       const owner = (url.searchParams.get('owner') || '').trim();
       if (!owner) return send(res, 400, { error: '请提供成员名称 owner' });
-      const range = url.searchParams.get('range') || 'this_week';
-      const weekStart = url.searchParams.get('week') || '';
-      const monthKey = url.searchParams.get('month') || '';
-      try {
+      return sendCachedTeamJson(req, res, viewerOwner, url, () => {
+        const now = new Date();
+        const cfg = readTeamConfig(dataDir);
+        const range = url.searchParams.get('range') || 'this_week';
+        const weekStart = url.searchParams.get('week') || '';
+        const monthKey = url.searchParams.get('month') || '';
         const detail = loadTeamMemberDetail(db, {
           selfOwnerName: viewerOwner,
           owner,
@@ -674,24 +721,22 @@ export function createHandler({ appRoot, dataDir, key, db, twitterBin = 'twitter
           monthKey,
           now,
         });
-        if (!detail) return send(res, 404, { error: `找不到团队成员「${owner}」` });
-        return send(res, 200, { config: cfg, viewerOwner, ...detail }, 'application/json; charset=utf-8', {}, req);
-      } catch (error) {
-        return send(res, 400, { error: error.message });
-      }
+        if (!detail) return { __httpStatus: 404, body: { error: `找不到团队成员「${owner}」` } };
+        return { config: cfg, viewerOwner, ...detail };
+      });
     }
     if (url.pathname === '/api/team/account-posts') {
-      const now = new Date();
-      const cfg = readTeamConfig(dataDir);
       const viewerOwner = viewerOwnerOf(req);
       const handle = (url.searchParams.get('handle') || '').trim();
       if (!handle) return send(res, 400, { error: '请提供账号 handle' });
-      const range = url.searchParams.get('range') || 'this_week';
-      const weekStart = url.searchParams.get('week') || '';
-      const monthKey = url.searchParams.get('month') || '';
-      const sort = url.searchParams.get('sort') || 'time';
-      const limit = Number(url.searchParams.get('limit') || 100);
-      try {
+      return sendCachedTeamJson(req, res, viewerOwner, url, () => {
+        const now = new Date();
+        const cfg = readTeamConfig(dataDir);
+        const range = url.searchParams.get('range') || 'this_week';
+        const weekStart = url.searchParams.get('week') || '';
+        const monthKey = url.searchParams.get('month') || '';
+        const sort = url.searchParams.get('sort') || 'time';
+        const limit = Number(url.searchParams.get('limit') || 100);
         const detail = loadTeamAccountPosts(db, {
           selfOwnerName: viewerOwner,
           handle,
@@ -702,39 +747,41 @@ export function createHandler({ appRoot, dataDir, key, db, twitterBin = 'twitter
           limit,
           now,
         });
-        if (!detail) return send(res, 404, { error: `找不到团队账号 @${handle.replace(/^@+/, '')}` });
-        return send(res, 200, { config: cfg, viewerOwner, ...detail }, 'application/json; charset=utf-8', {}, req);
-      } catch (error) {
-        return send(res, 400, { error: error.message });
-      }
+        if (!detail) return { __httpStatus: 404, body: { error: `找不到团队账号 @${handle.replace(/^@+/, '')}` } };
+        return { config: cfg, viewerOwner, ...detail };
+      });
     }
     if (url.pathname === '/api/team/health') {
-      const cfg = readTeamConfig(dataDir);
       const viewerOwner = viewerOwnerOf(req);
-      const owner = url.searchParams.get('owner') || '';
-      const accountType = url.searchParams.get('accountType') || '';
-      return send(res, 200, {
-        config: cfg,
-        viewerOwner,
-        ...loadTeamHealthDetail(db, { selfOwnerName: viewerOwner, owner, accountType }),
-      }, 'application/json; charset=utf-8', {}, req);
+      return sendCachedTeamJson(req, res, viewerOwner, url, () => {
+        const cfg = readTeamConfig(dataDir);
+        const owner = url.searchParams.get('owner') || '';
+        const accountType = url.searchParams.get('accountType') || '';
+        return {
+          config: cfg,
+          viewerOwner,
+          ...loadTeamHealthDetail(db, { selfOwnerName: viewerOwner, owner, accountType }),
+        };
+      });
     }
     if (url.pathname === '/api/team/accounts') {
-      const cfg = readTeamConfig(dataDir);
       const viewerOwner = viewerOwnerOf(req);
-      return send(res, 200, {
-        config: cfg,
-        viewerOwner,
-        ...listTeamAccounts(db, {
-          selfOwnerName: viewerOwner,
-          owner: url.searchParams.get('owner') || '',
-          accountType: url.searchParams.get('accountType') || '',
-          health: url.searchParams.get('health') || 'all',
-          search: url.searchParams.get('search') || '',
-          page: Number(url.searchParams.get('page') || 1),
-          pageSize: Number(url.searchParams.get('pageSize') || 50),
-        }),
-      }, 'application/json; charset=utf-8', {}, req);
+      return sendCachedTeamJson(req, res, viewerOwner, url, () => {
+        const cfg = readTeamConfig(dataDir);
+        return {
+          config: cfg,
+          viewerOwner,
+          ...listTeamAccounts(db, {
+            selfOwnerName: viewerOwner,
+            owner: url.searchParams.get('owner') || '',
+            accountType: url.searchParams.get('accountType') || '',
+            health: url.searchParams.get('health') || 'all',
+            search: url.searchParams.get('search') || '',
+            page: Number(url.searchParams.get('page') || 1),
+            pageSize: Number(url.searchParams.get('pageSize') || 50),
+          }),
+        };
+      });
     }
     if (url.pathname === '/api/team/template.csv') {
       return send(res, 200, teamTemplateCsv(), 'text/csv; charset=utf-8', {

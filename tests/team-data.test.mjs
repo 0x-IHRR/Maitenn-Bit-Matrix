@@ -8,6 +8,8 @@ import { migrate, openDatabase } from '../lib/db.mjs';
 import { dramaSnapshotRows } from '../lib/drama-sheet.mjs';
 import { loadAccountCurves, loadMatrixBundle, loadPausedAccounts, loadPosts } from '../lib/matrix-query.mjs';
 import { executeTool } from '../lib/mcp-tools.mjs';
+import { readSyncSchedule, writeSyncSchedule } from '../lib/plan.mjs';
+import { syncPlist } from '../lib/plist.mjs';
 import { buildReport } from '../lib/reports.mjs';
 import {
   addTeamAccount,
@@ -311,6 +313,54 @@ test('端到端个人版零污染验收：导入带帖子与快照的团队号�
     const afterMcp = await executeTool('get_matrix_overview', { range: '30d' }, { db, dataDir: dir, now });
     assert.equal(afterMcp.summary.impressions, beforeMcp.summary.impressions);
     assert.equal(afterMcp.accounts.length, beforeMcp.accounts.length);
+  } finally {
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('健壮性回归：个人矩阵号防误停用、abnormal/removed 角标口径一致、team 定时采集不丢时段且进 plist', () => {
+  const dir = tempDir();
+  const db = openDatabase(path.join(dir, 'monitor.db'));
+  const now = new Date('2026-12-05T10:00:00+08:00');
+  try {
+    db.prepare(`INSERT INTO watchlist (handle, list, "group", display_name, enabled, status, in_team, updated_at, updated_by) VALUES ('my_safe', 'matrix', '短剧', '我的矩阵', 1, 'ok', 1, ?, 'test')`).run(now.toISOString());
+    addTeamAccount(db, { handle: 'tm_warm_abn', owner: '成员甲', account_type: 'AI', status: 'warming' }, { now });
+    db.prepare(`UPDATE watchlist SET search_visible = 0 WHERE handle = 'tm_warm_abn'`).run();
+    addTeamAccount(db, { handle: 'tm_to_remove', owner: '成员乙', account_type: '资讯', status: 'ok' }, { now });
+    batchUpdateTeamAccounts(db, { action: 'remove', handles: ['tm_to_remove', 'tm_to_remove'] }, { now });
+
+    // 1. 禁止团队侧把个人矩阵号置为 paused/archived/removed，避免污染个人版
+    assert.throws(() => updateTeamAccount(db, 'my_safe', { status: 'paused' }, { now }), /个人矩阵号/);
+    assert.throws(() => updateTeamAccount(db, 'my_safe', { status: 'removed' }, { now }), /移出团队/);
+    assert.throws(() => updateTeamAccount(db, 'tm_warm_abn', { status: 'removed' }, { now }), /移出团队/);
+
+    const badImport = previewTeamImport(db, 'handle,owner,account_type,status\nmy_safe,我,短剧,paused\ntm_new_x,成员甲,AI,removed\n', { now });
+    assert.equal(badImport.summary.errorCount, 2);
+
+    // 批量修改包含个人矩阵号设为 paused 时，不污染个人矩阵号
+    batchUpdateTeamAccounts(db, { action: 'edit', handles: ['my_safe', 'tm_warm_abn'], status: 'paused' }, { now });
+    const myRow = db.prepare(`SELECT status, enabled FROM watchlist WHERE handle='my_safe'`).get();
+    assert.equal(myRow.status, 'ok');
+    assert.equal(myRow.enabled, 1);
+
+    // 恢复 tm_warm_abn 为 warming 验证 abnormal 与 removed 角标在默认 all Tab 下均精准
+    updateTeamAccount(db, 'tm_warm_abn', { status: 'warming' }, { now });
+    const allView = listTeamAccounts(db, { health: 'all' });
+    assert.equal(allView.counts.warming, 1);
+    assert.equal(allView.counts.abnormal, 1);
+    assert.equal(allView.counts.removed, 1);
+    const abnView = listTeamAccounts(db, { health: 'abnormal' });
+    assert.equal(abnView.total, 1);
+    assert.equal(abnView.rows[0].handle, 'tm_warm_abn');
+
+    // 2. 团队定时采集时段保存不丢失，且写入 launchd plist
+    writeSyncSchedule(dir, { matrix: ['09:30', '21:30'], benchmark: ['10:00'], team: ['11:00', '22:00'] });
+    const afterPartial = writeSyncSchedule(dir, { matrix: ['09:00', '21:00'], benchmark: ['10:00'] });
+    assert.deepEqual(afterPartial.team, ['11:00', '22:00']);
+    const plist = syncPlist({ dataDir: dir, appRoot: dir, port: 8799, twitterBin: '/usr/local/bin/twitter' }, readSyncSchedule(dir));
+    assert.match(plist, /<key>Hour<\/key>\s*<integer>11<\/integer>\s*<key>Minute<\/key>\s*<integer>5<\/integer>/);
+    assert.match(plist, /<key>Hour<\/key>\s*<integer>22<\/integer>\s*<key>Minute<\/key>\s*<integer>5<\/integer>/);
   } finally {
     db.close();
     fs.rmSync(dir, { recursive: true, force: true });

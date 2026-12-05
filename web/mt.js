@@ -51,8 +51,8 @@ function statusLights(O, mode = 'personal') {
     const sameDay = pick(nowP, 'month') === pick(runP, 'month') && pick(nowP, 'day') === pick(runP, 'day');
     return sameDay ? `${pick(runP, 'hour')}:${pick(runP, 'minute')}` : when(runIso);
   })();
-  const sched = O.syncSchedule || { matrix: ['09:30', '21:30'], benchmark: ['10:00'] };
-  const schedHint = `每日定时采集：矩阵 ${(sched.matrix || []).join(' / ') || '未设'}${sched.benchmark?.length ? ` · 对标 ${sched.benchmark.join(' / ')}` : ''}`;
+  const sched = O.syncSchedule || { matrix: ['09:30', '21:30'], benchmark: ['10:00'], team: [] };
+  const schedHint = `每日定时采集：矩阵 ${(sched.matrix || []).join(' / ') || '未设'}${sched.benchmark?.length ? ` · 对标 ${sched.benchmark.join(' / ')}` : ''}${sched.team?.length ? ` · 团队 ${sched.team.join(' / ')}` : ''}`;
   const runState = isRunning
     ? ['ok', '采集中…', '后台正在执行只读采集，完成后页面将自动刷新']
     : !lastRun ? ['warn', '尚未采集', `采集通道待运行：尚未执行过采集任务\n${schedHint}`]

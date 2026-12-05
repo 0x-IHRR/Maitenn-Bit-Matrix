@@ -232,6 +232,13 @@ test('团队全部 HTTP API（鉴权、配置、模板下载、预检导入、�
     const wkJson = await (await fetch(`${base}/api/team/weekly?mode=current`, { headers: { cookie } })).json();
     assert.equal(wkJson.inventory.total, 2);
     assert.equal(wkJson.inventory.warming, 1);
+    assert.ok(Array.isArray(wkJson.inventory.frozenBreakdown));
+    assert.ok(Array.isArray(wkJson.inventory.abnormalBreakdown));
+
+    // 缓存命中与写操作后缓存自动失效
+    const statusJson = await (await fetch(`${base}/api/status`, { headers: { cookie } })).json();
+    assert.equal(typeof statusJson.teamProbe?.active, 'boolean');
+    assert.equal(typeof statusJson.teamProbe?.seq, 'number');
 
     const rkJson = await (await fetch(`${base}/api/team/rankings?period=month&metric=impressions`, { headers: { cookie } })).json();
     assert.equal(rkJson.ownerRanking.length, 2);
