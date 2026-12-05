@@ -56,8 +56,8 @@ function setWorkspaceMode(mode, { navigate = true } = {}) {
   if (location.hash !== target) location.hash = target;
   else render();
 }
-const tile = (lab, val, sub = '', cls = '') => `<div class="panel tile ${cls}"><div class="lab">${lab}</div><div class="val">${val}</div>${sub ? `<div class="dl">${sub}</div>` : ''}</div>`;
-const sec = (title, note = '') => `<div class="sec"><h2>${title}</h2><span class="note">${note}</span></div>`;
+const tile = (lab, val, sub = '', cls = '') => kpiCard({ label: lab, value: val, footer: sub, extraCls: cls });
+const sec = (title, sub = '', right = '') => `<div class="sec"><div class="sec-l"><h2>${title}</h2>${sub ? `<span class="sec-sub">${sub}</span>` : ''}</div>${right ? `<div class="sec-r">${right}</div>` : ''}</div>`;
 
 function nameOf(handle, fallback = '') {
   if (fallback) return fallback;
@@ -73,6 +73,10 @@ function accountCell(handle, displayName = '') {
 function vScreen() {
   after = () => Editorial.drawScreen(S, { range: screenRange });
   return Editorial.screen(S, { range: screenRange });
+}
+function vOps() {
+  after = () => window.OpsUI?.bindAfter?.();
+  return window.OpsUI ? OpsUI.renderPage(S, render) : '<div class="panel"><div class="empty" style="height:36vh">运营工作台模块未加载</div></div>';
 }
 function vMatrix() {
   const opts = { range: matrixRange, showHandle, showNote, showGrowth, slotScope, slotLang, slotMode, slotMetric, slotRange, fanMode: 'delta', fanHidden, benchOpen };
@@ -95,10 +99,10 @@ function renderMixPanel(acct, posts) {
   const total = replies + reposts + bookmarks + likes;
   if (total <= 0) return '';
   const items = [
-    ['评论', replies, '#16a34a'],
-    ['转发/引用', reposts, '#4f46e5'],
-    ['收藏', bookmarks, '#0f766e'],
-    ['点赞', likes, '#94a3b8'],
+    ['评论', replies, 'var(--c7)'],
+    ['转发/引用', reposts, 'var(--c1)'],
+    ['收藏', bookmarks, 'var(--c2)'],
+    ['点赞', likes, 'var(--c-muted)'],
   ];
   const bar = items.map(([, val, color]) => val > 0 ? `<div style="width:${(val / total * 100).toFixed(1)}%;background:${color}"></div>` : '').join('');
   const leg = items.map(([lab, val, color]) => `<span><i style="background:${color}"></i>${lab} <b>${val.toLocaleString('zh-CN')}</b> (${Math.round(val / total * 100)}%)</span>`).join('');
@@ -125,14 +129,14 @@ function vPosts(handle) {
   const rateSub = acct?.bookmarkPermille == null ? '' : `收藏 ${esc(Number(acct.bookmarkPermille).toFixed(2))}‰`;
   const impCardVal = acct?.impressions == null && noPosts30 ? '<span style="color:var(--t3);font-size:20px;font-weight:500">暂无发帖</span>' : metricText(acct?.impressions);
   const rateCardVal = acct?.engagementRate == null ? (noPosts30 ? '<span style="color:var(--t3)">–</span>' : '未获取') : `${esc(acct.engagementRate)}%`;
-  const cards = handle && acct ? `<div class="grid g4">${tile('当前粉丝', metricText(acct.followers), '', 'accent-blue')}${tile('近 30 天发帖', metricText(acct.posts ?? posts.length), acct.hashtagRate == null ? '' : `#标签率 ${acct.hashtagRate}%`, 'accent-indigo')}${tile('近 30 天浏览', impCardVal, '', 'accent-amber')}${tile('整体互动率', rateCardVal, rateSub, 'accent-green')}</div>` : '';
-  const quadScaleCtrl = `<span class="sec-tools"><span>中位数四象限</span><span class="seg-mini" role="group" aria-label="四象限横轴刻度"><button type="button" class="${quadScale === 'sqrt' ? 'on' : ''}" data-quad-scale="sqrt" title="开方展开，避免爆款把其他帖子挤在左侧">展开</button><button type="button" class="${quadScale === 'linear' ? 'on' : ''}" data-quad-scale="linear" title="按原始线性比例展示">线性</button></span></span>`;
+  const cards = handle && acct ? `<div class="grid g4">${kpiCard({ icon: 'users', label: '当前粉丝', value: metricText(acct.followers) })}${kpiCard({ icon: 'file-text', label: '近 30 天发帖', value: metricText(acct.posts ?? posts.length), footer: acct.hashtagRate == null ? '' : `<div class="stat-pairs"><div class="sp-item"><span class="sp-k">#标签率</span><b class="sp-v num">${acct.hashtagRate}%</b></div></div>` })}${kpiCard({ icon: 'eye', iconTone: 'accent', label: '近 30 天浏览', value: impCardVal })}${kpiCard({ icon: 'activity', iconTone: 'success', label: '整体互动率', value: rateCardVal, footer: rateSub ? `<div class="stat-pairs"><div class="sp-item"><span class="sp-k">千次收藏</span><b class="sp-v num">${esc(Number(acct.bookmarkPermille).toFixed(2))}‰</b></div></div>` : '' })}</div>` : '';
+  const quadScaleCtrl = `<span class="sec-tools"><span class="seg-mini" role="group" aria-label="四象限横轴刻度"><button type="button" class="${quadScale === 'sqrt' ? 'on' : ''}" data-quad-scale="sqrt" title="开方展开，避免爆款把其他帖子挤在左侧">展开</button><button type="button" class="${quadScale === 'linear' ? 'on' : ''}" data-quad-scale="linear" title="按原始线性比例展示">线性</button></span></span>`;
   const charts = posts.length ? `<div class="grid2" style="margin-top:16px">
       <div>${sec('单帖浏览走势', '最近 20 条 · 含滚动中位基线')}<div class="panel"><div class="chartbox" id="c-post-bars"></div></div></div>
-      <div>${sec('浏览量 × 互动率', quadScaleCtrl)}<div class="panel"><div class="chartbox" id="c-post-quad"></div></div></div>
+      <div>${sec('浏览量 × 互动率', '中位数四象限', quadScaleCtrl)}<div class="panel"><div class="chartbox" id="c-post-quad"></div></div></div>
     </div>` : '';
   const mixPanel = handle ? renderMixPanel(acct, posts) : '';
-  const acctModeTabs = `<div class="slot-bar"><div class="ctabs">${[['24h', '24 小时红热力'], ['6s', '6 档时段']].map(([k, t]) => `<button class="ct ${slotMode === k ? 'on' : ''}" type="button" data-slot-mode="${k}">${t}</button>`).join('')}</div></div>`;
+  const acctModeTabs = `<div class="slot-bar"><div class="ctabs">${[['24h', '24 小时'], ['6s', '6 档时段']].map(([k, t]) => `<button class="ct ${slotMode === k ? 'on' : ''}" type="button" data-slot-mode="${k}">${t}</button>`).join('')}</div></div>`;
   const acctSlotBody = slotMode === '24h' && diag?.hours24 ? Editorial.renderHourlyHeatmap(diag.hours24) : Editorial.renderTimeSlotMatrix(diag?.timeSlots);
   const slotNote = slotMode === '24h' ? '近 30 天 · 相对平时倍率（上海时间）' : '近 30 天 · 浏览中位数（上海时间）';
   const slotPanel = handle && (diag?.hours24 || diag?.timeSlots) ? `${sec('单号发帖时段热力图', slotNote)}<div class="panel">${acctModeTabs}${acctSlotBody}</div>` : '';
@@ -163,8 +167,10 @@ function vPosts(handle) {
 
   after = () => { if (posts.length && Editorial.drawPostCharts) Editorial.drawPostCharts(posts, diag?.baselines || {}, { quadScale }); };
   const tableNote = `${posts.length} 条${latestDataTime ? ` · 最近更新 ${when(latestDataTime)}` : ''}`;
+  const opsCard = handle && window.OpsUI ? OpsUI.renderAccountCard(S, handle) : '';
   return `${headerHtml}
     ${cards}
+    ${opsCard}
     ${charts}
     ${mixPanel}
     ${slotPanel}
@@ -233,26 +239,40 @@ function vTraffic() {
       <div class="panel"><div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px">${tabs}${button}</div><div class="site-off empty" style="height:24vh">还没有复盘记录，点右上角「重新统计」生成。</div></div>`;
   }
   const rows = [...(report.rows || [])].sort((a, b) => (b.impressions || 0) - (a.impressions || 0));
-  const idToggle = `<label class="swrow" style="gap:6px;margin:0"><input class="switch" type="checkbox" id="toggle-handle-id" ${showHandle ? 'checked' : ''}><span>显示账号 ID</span></label>`;
-  const copyBtn = `<button class="btn" id="report-copy-md" type="button" title="复制为 Markdown 复盘摘要，可直接用于汇报或发给 AI">复制复盘</button>`;
+  const idToggle = `<label class="swrow sm" style="gap:6px;margin:0"><input class="switch sm" type="checkbox" id="toggle-handle-id" ${showHandle ? 'checked' : ''}><span>显示账号 ID</span></label>`;
+  const copyBtn = `<button class="btn sm" id="report-copy-md" type="button" title="复制为 Markdown 复盘摘要，可直接用于汇报或发给 AI">${ico('copy', { size: 13 })}<span>复制复盘</span></button>`;
   const prevUnit = report.kind === 'month' ? '一月' : (report.kind === 'week' ? '一周' : '一日');
   const postExtra = [
-    report.kinds?.quote ? `<span class="mpill">引用 ${fmt(report.kinds.quote)}</span>` : '',
-    report.kinds?.self_reply ? `<span class="mpill">串推 ${fmt(report.kinds.self_reply)}</span>` : '',
+    report.kinds?.quote ? `<div class="sp-item"><span class="sp-k">引用</span><b class="sp-v num">${fmt(report.kinds.quote)}</b></div>` : '',
+    report.kinds?.self_reply ? `<div class="sp-item"><span class="sp-k">串推</span><b class="sp-v num">${fmt(report.kinds.self_reply)}</b></div>` : '',
   ].filter(Boolean).join('');
-  const postKindPill = postExtra || `<span class="mpill">全部原创</span>`;
-  const postSub = [comparePill(report.compare?.postsPct, report.compare?.posts, prevUnit), `<div class="sub-pills">${postKindPill}</div>`].filter(Boolean).join('');
-  const impSub = [
-    comparePill(report.compare?.impressionsPct, report.compare?.impressions, prevUnit),
-    report.compare?.impressions != null ? `<span class="mpill">${report.compare.impressions > 0 ? '+' : ''}${Number(report.compare.impressions).toLocaleString('zh-CN')}</span>` : '',
-  ].filter(Boolean).join('');
+  const postFooter = `<div class="stat-pairs">${postExtra || `<div class="sp-item"><span class="sp-k">构成</span><b class="sp-v">全部原创</b></div>`}</div>`;
+  const impDeltaNum = report.compare?.impressions;
+  const impFooter = impDeltaNum != null
+    ? `<div class="stat-pairs"><div class="sp-item"><span class="sp-k">较上${prevUnit}</span><b class="sp-v num ${impDeltaNum > 0 ? 'c-success' : (impDeltaNum < 0 ? 'c-danger' : '')}">${impDeltaNum > 0 ? '+' : ''}${Number(impDeltaNum).toLocaleString('en-US')}</b></div></div>`
+    : '';
 
   const avgViews = report.impressions != null && report.posts > 0 ? Math.round(report.impressions / report.posts) : null;
   const hasGrowth = typeof report.growth === 'number' && Number.isFinite(report.growth);
-  const bmPill = report.bookmarkPermille != null ? `<span class="mpill">藏 ${esc(Number(report.bookmarkPermille).toFixed(2))}‰</span>` : '';
+  const bmPair = report.bookmarkPermille != null ? `<div class="sp-item"><span class="sp-k">千次收藏</span><b class="sp-v num">${esc(Number(report.bookmarkPermille).toFixed(2))}‰</b></div>` : '';
   const fourthCard = hasGrowth
-    ? tile('净涨粉', `${report.growth > 0 ? '+' : ''}${Number(report.growth).toLocaleString('zh-CN')}`, `<div class="sub-pills"><span class="mpill">总粉丝 ${metricText(report.followers)}</span>${bmPill}</div>`, 'accent-green')
-    : tile('单帖均播', avgViews == null ? '–' : Number(avgViews).toLocaleString('zh-CN'), `<div class="sub-pills">${bmPill}<span class="mpill">总粉丝 ${metricText(report.followers)}</span></div>`, 'accent-green');
+    ? kpiCard({
+      icon: 'trending-up',
+      iconTone: 'success',
+      label: '净涨粉',
+      value: `${report.growth > 0 ? '+' : ''}${Number(report.growth).toLocaleString('en-US')}`,
+      countKey: `rep-growth-${reportKind}`,
+      countVal: report.growth,
+      countPrefix: '+',
+      footer: `<div class="stat-pairs"><div class="sp-item"><span class="sp-k">总粉丝</span><b class="sp-v num">${metricText(report.followers)}</b></div>${bmPair}</div>`,
+    })
+    : kpiCard({
+      icon: 'activity',
+      iconTone: 'success',
+      label: '单帖均播',
+      value: avgViews == null ? '—' : Number(avgViews).toLocaleString('en-US'),
+      footer: `<div class="stat-pairs"><div class="sp-item"><span class="sp-k">总粉丝</span><b class="sp-v num">${metricText(report.followers)}</b></div>${bmPair}</div>`,
+    });
 
   const rowMomPill = (cmp) => {
     if (!cmp) return '';
@@ -316,11 +336,34 @@ function vTraffic() {
 
   const medianHead = report.kind === 'day' ? '' : '<th class="n">浏览中位数</th>';
   const medianNote = report.kind !== 'day' && report.median != null ? `<p class="fine">每帖浏览中位数 ${Number(report.median).toLocaleString('zh-CN')}</p>` : '';
-  return `<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin:4px 0 14px">
-      <div style="display:flex;align-items:center;flex-wrap:wrap;gap:10px">${tabs}<span class="mpill">${esc(report.label)}</span></div>
-      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">${idToggle}${copyBtn}${button}</div>
+  const repCards = `<div class="grid g4">${kpiCard({
+    icon: 'users',
+    label: '活跃 / 失效',
+    value: `${fmt(report.accountsOnline)} / ${fmt(report.accountsDead)}`,
+    footer: `<div class="stat-pairs"><div class="sp-item"><span class="sp-k">矩阵账号</span><b class="sp-v num">${rows.length} 个</b></div></div>`,
+  })}${kpiCard({
+    icon: 'file-text',
+    label: `${reportName(report.kind)}发帖`,
+    right: comparePill(report.compare?.postsPct, report.compare?.posts, prevUnit),
+    value: fmt(report.posts),
+    countKey: `rep-post-${reportKind}`,
+    countVal: report.posts,
+    footer: postFooter,
+  })}${kpiCard({
+    icon: 'eye',
+    iconTone: 'accent',
+    label: `${reportName(report.kind)}浏览`,
+    right: comparePill(report.compare?.impressionsPct, report.compare?.impressions, prevUnit),
+    value: metricText(report.impressions),
+    countKey: `rep-imp-${reportKind}`,
+    countVal: report.impressions,
+    footer: impFooter,
+  })}${fourthCard}</div>`;
+  return `<div class="bar-row">
+      <div class="bar-l">${tabs}<span class="b-tag mono-num">${esc(report.label)}</span></div>
+      <div class="bar-r">${idToggle}${copyBtn}${button}</div>
     </div>
-    <div class="grid g4">${tile('活跃 / 失效', `${fmt(report.accountsOnline)} / ${fmt(report.accountsDead)}`, `<span class="mpill">共 ${rows.length} 个矩阵号</span>`, 'accent-blue')}${tile(`${reportName(report.kind)}发帖`, fmt(report.posts), postSub, 'accent-indigo')}${tile(`${reportName(report.kind)}浏览`, metricText(report.impressions), impSub, 'accent-amber')}${fourthCard}</div>
+    ${repCards}
     ${sec(`${reportName(report.kind)}明细`, viralChips({ absolute: report.viralAbsolute, relative: report.viralRelative }) || '按本周期浏览量降序')}
     <div class="panel">
       <div class="tw"><table><thead><tr><th>账号</th><th>分组</th><th class="n">粉丝</th><th class="n">涨粉</th><th class="n">发帖</th><th class="n col-imp"><span class="num-mom"><span class="num-v">浏览</span><span class="mom-slot"></span></span></th><th class="n">互动率</th><th>最高曝光帖</th><th>爆款</th>${medianHead}</tr></thead><tbody>${body}</tbody></table></div>
@@ -332,22 +375,22 @@ function watchChip(row) {
     return `<span class="st-chip scheduled"><span class="spin-dot"></span>检测中…</span>`;
   }
   const table = {
-    ok: ['published', '✓', '正常', 'ok'],
-    warming: ['scheduled', '养', '养号中', 'idle'],
-    paused: ['idle', '⏸', '暂搁', 'idle'],
-    archived: ['off', '档', '已归档', 'idle'],
-    pending: ['idle', '?', '待核验', 'idle'],
-    renamed: ['scheduled', '↻', '已改名', 'idle'],
-    not_found: ['failed', '✕', '查无此号', 'bad'],
-    suspended: ['failed', '✕', '已封禁', 'bad'],
-    dead: ['failed', '!', '已失效', 'bad'],
-    error: ['failed', '!', '检测异常', 'bad'],
-    protected: ['awaiting_user', '!', '仅粉丝', 'warn'],
-    invalid_handle: ['failed', '!', '格式不对', 'bad'],
-    posts_error: ['awaiting_user', '!', '帖子未更新', 'warn'],
-    removed: ['off', '–', '已移出', 'idle'],
+    ok: ['published', ico('check', { size: 11, stroke: 2.3 }), '正常', 'ok'],
+    warming: ['scheduled', ico('sprout', { size: 11 }), '养号中', 'idle'],
+    paused: ['idle', ico('pause', { size: 10 }), '暂搁', 'idle'],
+    archived: ['off', ico('archive', { size: 10 }), '已归档', 'idle'],
+    pending: ['idle', ico('circle-help', { size: 11 }), '待核验', 'idle'],
+    renamed: ['scheduled', ico('refresh-cw', { size: 10 }), '已改名', 'idle'],
+    not_found: ['failed', ico('x', { size: 11, stroke: 2.3 }), '查无此号', 'bad'],
+    suspended: ['failed', ico('ban', { size: 11 }), '已封禁', 'bad'],
+    dead: ['failed', ico('triangle-alert', { size: 11 }), '已失效', 'bad'],
+    error: ['failed', ico('triangle-alert', { size: 11 }), '检测异常', 'bad'],
+    protected: ['awaiting_user', ico('eye-off', { size: 11 }), '仅粉丝', 'warn'],
+    invalid_handle: ['failed', ico('x', { size: 11, stroke: 2.3 }), '格式不对', 'bad'],
+    posts_error: ['awaiting_user', ico('triangle-alert', { size: 11 }), '帖子未更新', 'warn'],
+    removed: ['off', ico('minus', { size: 11 }), '已移出', 'idle'],
   };
-  const [cls, mark, label, tipLevel] = table[row.status] || ['idle', '?', row.status || '待核验', 'idle'];
+  const [cls, mark, label, tipLevel] = table[row.status] || ['idle', ico('circle-help', { size: 11 }), row.status || '待核验', 'idle'];
   const needTip = !['ok', 'removed'].includes(row.status);
   if (needTip) {
     const lines = [row.detail || (row.status === 'pending' ? '尚未完成首次检测，可点击右侧「检测」立即核验' : (row.status === 'warming' ? '养号阶段，持续监控数据' : (row.status === 'archived' ? '已归档，保留历史数据，随时可恢复' : (row.status === 'paused' ? '已暂搁，保留历史数据，随时可恢复' : `当前状态：${label}`))))];
@@ -369,6 +412,7 @@ function vWatchlist() {
   const removedRows = allRows.filter(row => row.status === 'removed');
   const active = rows.filter(row => row.enabled).length;
   const pausedCount = rows.filter(row => row.status === 'paused' || row.status === 'archived').length;
+  const sopTemplates = S.sopTemplates || [];
   const body = rows.map(row => {
     const isOff = row.status === 'paused' || row.status === 'archived';
     const curLife = row.status === 'warming' ? 'warming' : (row.status === 'paused' ? 'paused' : (row.status === 'archived' ? 'archived' : 'active'));
@@ -379,6 +423,12 @@ function vWatchlist() {
       <option value="paused" ${curLife === 'paused' ? 'selected' : ''}>暂搁</option>
       <option value="archived" ${curLife === 'archived' ? 'selected' : ''}>已归档</option>
     </select>`;
+    const sopSelect = row.list === 'matrix'
+      ? `<select class="inp wl-life-sel" data-ops-sop="${esc(row.handle)}" aria-label="SOP策略" style="max-width:136px">
+          <option value="" ${!row.sop_id ? 'selected' : ''}>自动默认</option>
+          ${sopTemplates.map(t => `<option value="${esc(t.id)}" ${row.sop_id === t.id ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}
+        </select>`
+      : '<span style="color:var(--t3)">–</span>';
     const typeSelect = `<select class="wl-type-sel ${row.list === 'benchmark' ? 'is-bench' : 'is-matrix'}" data-edit-list="${esc(row.handle)}" aria-label="切换账号类型" title="点击切换矩阵 / 对标">
       <option value="matrix" ${row.list !== 'benchmark' ? 'selected' : ''}>矩阵</option>
       <option value="benchmark" ${row.list === 'benchmark' ? 'selected' : ''}>对标</option>
@@ -396,9 +446,10 @@ function vWatchlist() {
       <td class="col-note">${noteCell}</td>
       <td class="col-st">${watchChip(row)}</td>
       <td class="col-life">${lifeSelect}</td>
+      <td class="col-life">${sopSelect}</td>
       <td class="col-act">${actions}</td>
     </tr>`;
-  }).join('') || '<tr><td colspan="9"><div class="site-off empty" style="height:24vh">还没有观察账号。</div></td></tr>';
+  }).join('') || '<tr><td colspan="10"><div class="site-off empty" style="height:24vh">还没有观察账号。</div></td></tr>';
 
   const removedBody = removedRows.map(row => `<tr>
       <td class="col-acct"><a href="#/posts/${encodeURIComponent(row.handle)}"><b>${esc(row.display_name || `@${row.handle}`)}</b></a><div class="fine">@${esc(row.handle)}</div></td>
@@ -430,7 +481,7 @@ function vWatchlist() {
     if (fold) fold.addEventListener('toggle', () => { removedOpen = fold.open; });
   };
   return `<div class="wl-top-bar"><span>点击类型、分组、名称或备注可直接修改</span><span class="wl-count">${active} 个监控</span></div>
-    <div class="panel"><div class="tw"><table class="wl-tbl"><thead><tr><th class="col-acct">账号</th><th class="col-type">类型</th><th class="col-grp">分组</th><th class="col-name">名称</th><th class="col-sw">启用</th><th class="col-note">备注</th><th class="col-st">状态</th><th class="col-life">阶段</th><th class="col-act">操作</th></tr></thead><tbody>${body}</tbody></table></div></div>
+    <div class="panel"><div class="tw"><table class="wl-tbl"><thead><tr><th class="col-acct">账号</th><th class="col-type">类型</th><th class="col-grp">分组</th><th class="col-name">名称</th><th class="col-sw">启用</th><th class="col-note">备注</th><th class="col-st">状态</th><th class="col-life">阶段</th><th class="col-life">SOP策略</th><th class="col-act">操作</th></tr></thead><tbody>${body}</tbody></table></div></div>
     ${removedFold}
     ${sec('添加账号', '添加后自动后台检测状态')}
     <div class="panel">
@@ -450,6 +501,7 @@ async function postJson(endpoint, payload) {
   if (!response.ok) throw new Error(body.error || '没成功');
   return body;
 }
+window.postJson = postJson;
 function postWatch(payload) {
   return postJson('/api/watchlist', payload);
 }
@@ -594,17 +646,16 @@ function vPostDetail(postId) {
     p.hasExternalLink ? '<span class="b-tag ai">含外部链接</span>' : '',
     viralChips(p.viral),
   ].filter(Boolean).join('');
-  const interactCard = `<div class="panel tile accent-indigo">
-    <div class="lab">赞 / 转 / 评 / 藏</div>
+  const interactCard = `<div class="panel tile fx-card">
+    <div class="kpi-top"><div class="kpi-id">${icoBox('activity', '', 14)}<span class="lab">赞 / 转 / 评 / 藏</span></div>${p.deepShare == null ? '' : `<span class="b-tag num">深互 ${p.deepShare}%</span>`}</div>
     <div class="mini-4">
-      <span>赞<b>${metricText(p.likes)}</b></span>
-      <span>转<b>${metricText(p.reposts)}</b></span>
-      <span>评<b>${metricText(p.replies)}</b></span>
-      <span>藏<b>${metricText(p.bookmarks)}</b></span>
+      <span>赞<b class="num">${metricText(p.likes)}</b></span>
+      <span>转<b class="num">${metricText(p.reposts)}</b></span>
+      <span>评<b class="num">${metricText(p.replies)}</b></span>
+      <span>藏<b class="num">${metricText(p.bookmarks)}</b></span>
     </div>
-    ${p.deepShare == null ? '' : `<div class="dl">深互动 ${p.deepShare}%</div>`}
   </div>`;
-  const cards = `<div class="grid g4">${tile('当前浏览', metricText(p.impressions), ratioNote, 'accent-amber')}${tile('互动率', p.engagementRate == null ? '未获取' : `${esc(p.engagementRate)}%`, p.bookmarkPermille == null ? '' : `藏 ${Number(p.bookmarkPermille).toFixed(2)}‰`, 'accent-green')}${interactCard}${tile('发布时间', p.createdAt ? when(p.createdAt) : '未获取', `采样 ${p.snapshots?.length || 0} 次`, 'accent-blue')}</div>`;
+  const cards = `<div class="grid g4">${kpiCard({ icon: 'eye', iconTone: 'accent', label: '当前浏览', value: metricText(p.impressions), footer: ratioNote ? `<div class="fine" style="margin:0">${esc(ratioNote)}</div>` : '' })}${kpiCard({ icon: 'trending-up', iconTone: 'success', label: '互动率', value: p.engagementRate == null ? '未获取' : `${esc(p.engagementRate)}%`, footer: p.bookmarkPermille == null ? '' : `<div class="stat-pairs"><div class="sp-item"><span class="sp-k">千次收藏</span><b class="sp-v num">${Number(p.bookmarkPermille).toFixed(2)}‰</b></div></div>` })}${interactCard}${kpiCard({ icon: 'clock', label: '发布时间', value: p.createdAt ? when(p.createdAt) : '未获取', footer: `<div class="stat-pairs"><div class="sp-item"><span class="sp-k">已采样</span><b class="sp-v num">${p.snapshots?.length || 0} 次</b></div></div>` })}</div>`;
   const mixPanel = renderMixPanel(p, [p]);
   const snapRows = (p.snapshots || []).slice().reverse().map(s => `<tr>
     <td>${when(s.at)}</td>
@@ -708,10 +759,10 @@ function vSystem() {
   if (!env) {
     envBody = `<div class="env-box"><div class="fine" style="margin:0">尚未执行本机 Twitter CLI 环境体检。点击上方「试运行 / 重新体检环境」可验证工具安装与 X 只读登录状态。</div></div>`;
   } else if (env.installed && env.authenticated) {
-    envSummaryTag = `<span class="st-chip published"><i>✓</i>@${esc(env.username || '已登录')}</span>`;
+    envSummaryTag = `<span class="st-chip published"><i>${ico('check', { size: 11, stroke: 2.3 })}</i>@${esc(env.username || '已登录')}</span>`;
     envBody = `<div class="env-box">
       <div style="display:flex;align-items:center;flex-wrap:wrap;gap:10px">
-        <span class="st-chip published"><i>✓</i>环境就绪</span>
+        <span class="st-chip published"><i>${ico('check', { size: 11, stroke: 2.3 })}</i>环境就绪</span>
         <b>当前登录账号：@${esc(env.username || '未知')}</b>
         ${env.version ? `<span class="b-tag">${esc(env.version)}</span>` : ''}
         <span class="fine" style="margin:0">最近体检：${when(env.checkedAt)}</span>
@@ -719,9 +770,9 @@ function vSystem() {
       <div class="fine" style="margin:0">路径：<code>${esc(env.bin)}</code> · 仅执行只读查询命令，绝不自动发帖或互动。</div>
     </div>`;
   } else if (!env.installed) {
-    envSummaryTag = '<span class="st-chip failed"><i>✕</i>未安装</span>';
+    envSummaryTag = `<span class="st-chip failed"><i>${ico('x', { size: 11, stroke: 2.3 })}</i>未安装</span>`;
     envBody = `<div class="env-box">
-      <div><span class="st-chip failed"><i>✕</i>未检测到 Twitter CLI</span> <span class="fine" style="margin-left:8px">${esc(env.error)}</span></div>
+      <div><span class="st-chip failed"><i>${ico('x', { size: 11, stroke: 2.3 })}</i>未检测到 Twitter CLI</span> <span class="fine" style="margin-left:8px">${esc(env.error)}</span></div>
       <div class="fine" style="margin:0">1. 在终端运行下面任意一条命令安装工具：</div>
       <div class="env-cmd"><span>pipx install twitter-cli</span><button type="button" data-copy="pipx install twitter-cli">复制</button></div>
       <div class="env-cmd"><span>uv tool install twitter-cli</span><button type="button" data-copy="uv tool install twitter-cli">复制</button></div>
@@ -742,8 +793,8 @@ function vSystem() {
 
   const opsNote = ops.running
     ? `<span class="st-chip scheduled"><span class="spin-dot"></span>${esc(ops.task)}中…</span>`
-    : (ops.lastError ? `<span class="st-chip failed"><i>!</i>${esc(ops.lastError)}</span>`
-      : (ops.lastResult ? `<span class="st-chip published"><i>✓</i>${esc(ops.lastResult.summary)}（${when(ops.lastResult.at)}）</span>` : '<span class="fine" style="margin:0">随时可手动触发一次只读采集</span>'));
+    : (ops.lastError ? `<span class="st-chip failed"><i>${ico('triangle-alert', { size: 11 })}</i>${esc(ops.lastError)}</span>`
+      : (ops.lastResult ? `<span class="st-chip published"><i>${ico('check', { size: 11, stroke: 2.3 })}</i>${esc(ops.lastResult.summary)}（${when(ops.lastResult.at)}）</span>` : '<span class="fine" style="margin:0">随时可手动触发一次只读采集</span>'));
 
   const runRows = runs.map(run => {
     const [cls, label] = runLabel(run.status);
@@ -764,7 +815,7 @@ function vSystem() {
       <td class="col-title">${esc(r.title)}</td>
       <td class="col-cyc"><span class="b-tag win">${esc(r.scheduleText)}</span></td>
       <td class="col-aud">${r.audience ? `<span class="b-tag">${esc(r.audience)}</span>` : '<span style="color:var(--t3)">–</span>'}</td>
-      <td class="col-st"><div class="rem-st-wrap">${r.completed ? '<span class="st-chip published"><i>✓</i>本周期已读</span>' : (r.due ? '<span class="st-chip awaiting_user"><i>!</i>今日待办</span>' : '<span class="st-chip idle"><i>○</i>未到期</span>')}${r.notifyTelegram ? '<span class="b-tag time">TG</span>' : ''}</div></td>
+      <td class="col-st"><div class="rem-st-wrap">${r.completed ? `<span class="st-chip published"><i>${ico('check', { size: 11, stroke: 2.3 })}</i>本周期已读</span>` : (r.due ? `<span class="st-chip awaiting_user"><i>${ico('triangle-alert', { size: 11 })}</i>今日待办</span>` : `<span class="st-chip idle"><i>${ico('clock', { size: 11 })}</i>未到期</span>`)}${r.notifyTelegram ? '<span class="b-tag time">TG</span>' : ''}</div></td>
       <td class="col-note">${r.note ? esc(r.note) : '<span style="color:var(--t3)">–</span>'}</td>
       <td class="col-act"><button class="btn" type="button" data-rem-del="${esc(r.id)}" style="padding:4px 10px;font-size:12px">删除</button></td>
     </tr>`).join('')}</tbody>
@@ -778,6 +829,8 @@ function vSystem() {
       }).catch(() => {});
     }
     for (const el of document.querySelectorAll('details[data-fold-id]')) {
+      if (el.dataset.foldBound) continue;
+      el.dataset.foldBound = '1';
       el.addEventListener('toggle', () => {
         const id = el.dataset.foldId;
         if (el.open) openFolds.add(id);
@@ -807,10 +860,146 @@ function vSystem() {
   const syncSched = S.syncSchedule || { matrix: ['09:30', '21:30'], benchmark: ['10:00'], team: [], defaultMatrix: ['09:30', '21:30'], defaultBenchmark: ['10:00'], defaultTeam: [], isDefault: true };
   const schedSummary = `矩阵 ${(syncSched.matrix || []).join(' / ') || '未设'} · 对标 ${(syncSched.benchmark || []).join(' / ') || '关闭'}${syncSched.team?.length ? ` · 团队 ${syncSched.team.join(' / ')}` : ''}${syncSched.isDefault ? '（默认）' : '（自定义）'}`;
 
+  const autostartAndSchedHtml = `<div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px">
+      <label class="swrow" style="margin:0">
+        <input class="switch" type="checkbox" id="toggle-autostart" ${autostart.enabled ? 'checked' : ''} ${autostart.supported ? '' : 'disabled'}>
+        <span><b>开机自启</b><span style="color:var(--t3);margin-left:8px;font-size:12.5px">${autostart.supported ? '关闭终端窗口也能持续运行' : '当前仅支持 macOS'}</span></span>
+      </label>
+    </div>
+    <details class="cfg-fold" ${foldAttr('sync-sched')} style="margin:12px 0 0;padding:12px 0 0;border-top:1px solid var(--line)">
+      <summary><div class="cfg-fold-hd"><span style="font-size:13.5px;font-weight:600;color:var(--t1)">每日自动定时采集时段</span><span class="mpill">${esc(schedSummary)}</span></div></summary>
+      <div class="cfg-fold-body" style="border-top:0;padding-top:8px">
+        <div class="fine" style="margin:0 0 8px">按上海时间（HH:MM，逗号分隔）触发只读抓数。默认：矩阵 <b>09:30, 21:30</b>、对标 <b>10:00</b>（launchd 在档位后 5 分钟准点执行；建议矩阵不超过 6 档以保护观察号安全）。</div>
+        <div class="btns" style="margin-bottom:8px">
+          <button class="btn" type="button" data-sched-preset="default" style="padding:4px 12px;font-size:12px">默认（早晚 2 档）</button>
+          <button class="btn" type="button" data-sched-preset="balanced" style="padding:4px 12px;font-size:12px">均衡 4 档（09:30 / 13:30 / 18:30 / 22:30）</button>
+          <button class="btn" type="button" data-sched-preset="dense" style="padding:4px 12px;font-size:12px">加密 6 档（每 3 小时）</button>
+        </div>
+        <div class="grid2">
+          <div><label class="lab" for="sched-matrix">矩阵账号采集时段（1–8 档）</label><input class="inp" id="sched-matrix" value="${esc((syncSched.matrix || []).join(', '))}" placeholder="09:30, 21:30"></div>
+          <div><label class="lab" for="sched-bench">参考对标采集时段（0–4 档，留空不自动抓对标）</label><input class="inp" id="sched-bench" value="${esc((syncSched.benchmark || []).join(', '))}" placeholder="10:00"></div>
+          <div style="grid-column:1/-1"><label class="lab" for="sched-team">团队账号采集时段（0–6 档，留空则仅手动触发）</label><input class="inp" id="sched-team" value="${esc((syncSched.team || []).join(', '))}" placeholder="例如：11:00, 22:00（与个人矩阵配额独立隔离）"></div>
+        </div>
+        <div class="btns" style="margin-top:10px"><button class="btn pri" type="button" id="sched-save">保存并同步定时任务</button></div>
+      </div>
+    </details>`;
+
+  const tgFoldHtml = `<details class="panel cfg-fold" ${foldAttr('tg')}>
+      <summary><div class="cfg-fold-hd"><h3>Telegram 通知</h3><span class="fine" style="margin:0">${tgSummary}</span></div></summary>
+      <div class="cfg-fold-body">
+        <label class="swrow" style="margin-top:0"><input class="switch" type="checkbox" id="tg-enabled" ${tg.enabled ? 'checked' : ''}><span>启用新评论 / 爆款起飞 / 异常限流与每日简报推送</span></label>
+        <label class="lab" for="tg-token">Bot Token</label>
+        <input class="inp" id="tg-token" type="password" autocomplete="off" placeholder="${tg.hasToken ? '已保存，留空保留原 Token' : '从 @BotFather 获取的 Bot Token'}">
+        <label class="lab" for="tg-chat">Chat ID</label>
+        <input class="inp" id="tg-chat" value="${esc(tg.chatId || '')}" placeholder="接收消息的个人或群组 Chat ID">
+        <div class="btns">
+          <button class="btn pri" type="button" id="tg-save">保存配置</button>
+          <button class="btn" type="button" id="tg-test">测试发送</button>
+        </div>
+      </div>
+    </details>`;
+
+  const aiFoldHtml = `<details class="panel cfg-fold" ${foldAttr('ai')}>
+      <summary><div class="cfg-fold-hd"><h3>AI API Key</h3><span class="fine" style="margin:0">${aiSummary}</span></div></summary>
+      <div class="cfg-fold-body">
+        <div class="fine" style="margin:0 0 8px">保存后将解锁「一键刷新今日 AI 建议」以及页面右下角「AI 运营助手」悬浮问答窗口（仅本机 600 权限保存）。</div>
+        <div class="btns" style="margin-bottom:8px">
+          <button class="btn" type="button" data-ai-preset="deepseek">DeepSeek</button>
+          <button class="btn" type="button" data-ai-preset="openai">OpenAI</button>
+          <button class="btn" type="button" data-ai-preset="openrouter">OpenRouter</button>
+          <button class="btn" type="button" data-ai-preset="gemini">Gemini 兼容</button>
+          <button class="btn" type="button" data-ai-preset="ollama">Ollama 本地</button>
+        </div>
+        <div class="grid2">
+          <div>
+            <label class="lab" for="ai-base-url">Base URL</label>
+            <input class="inp" id="ai-base-url" value="${esc(ai.baseUrl || '')}" placeholder="例如 https://api.deepseek.com/v1">
+          </div>
+          <div>
+            <label class="lab" for="ai-model">Model 模型名</label>
+            <input class="inp" id="ai-model" value="${esc(ai.model || '')}" placeholder="例如 deepseek-chat / gpt-4o-mini">
+          </div>
+        </div>
+        <label class="lab" for="ai-key">API Key（本地 Ollama 可留空）</label>
+        <input class="inp" id="ai-key" type="password" autocomplete="off" placeholder="${ai.hasKey ? '已保存，留空保留原 API Key' : '输入你的 API Key（仅保存在本机 600 权限文件）'}">
+        <div class="btns" style="margin-top:12px">
+          <button class="btn pri" type="button" id="ai-save">保存 AI 配置</button>
+          <button class="btn" type="button" id="ai-generate">立即用 AI 生成今日建议</button>
+        </div>
+      </div>
+    </details>`;
+
+  const envFoldHtml = `<details class="panel cfg-fold" ${foldAttr('env')}>
+      <summary><div class="cfg-fold-hd"><h3>采集环境与 AI 自动安装引导</h3>${envSummaryTag}</div></summary>
+      <div class="cfg-fold-body">
+        ${envBody}
+        <div class="agent-prompt">
+          <div class="agent-prompt-bar">
+            <span style="font-size:13px;color:var(--t2)"><b>懒人自动配置</b>：不想手动装环境？一键复制 Prompt 发给 Claude / Codex / Cursor 等 AI Agent 自动帮你装好</span>
+            <button class="btn pri" type="button" id="copy-agent-prompt">复制 AI 自动安装 Prompt</button>
+          </div>
+          <details style="margin-top:6px;border-top:0;padding:4px 0 0">
+            <summary style="font-size:12px;color:var(--t3)">预览完整自动安装 Prompt</summary>
+            <pre>${esc(AGENT_INSTALL_PROMPT)}</pre>
+          </details>
+        </div>
+      </div>
+    </details>`;
+
+  const diagPanelHtml = `<div class="panel" style="flex-direction:row;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px">
+      <div class="fine" style="margin:0;flex:1;min-width:260px">包含运行环境、数据库规模、最近采集状态、后端报错与本次会话前端异常（当前前端异常 ${clientErrors.length} 条）。绝不含任何密钥与隐私口令。</div>
+      <div class="btns" style="margin:0;flex-shrink:0">
+        <button class="btn pri" type="button" id="diag-copy">复制脱敏诊断日志</button>
+        <button class="btn" type="button" id="diag-download">下载诊断文件 (.txt)</button>
+      </div>
+    </div>`;
+
+  // 方案 2A：团队模式「系统」页以团队专属配置为主角，共享底座收进折叠区并标明与个人模式共用同一份，彻底去重
+  if (workspaceMode === 'team') {
+    const tCfg = S.teamConfig || { selfOwnerName: '我', teamDayCap: 600, frozenCheckDays: 7 };
+    const pool = S.observers || { mode: 'local_chrome', total: 0, readyCount: 0, items: [] };
+    const poolTileVal = pool.mode === 'pool' ? `${pool.readyCount}/${pool.total} 可用` : '本机 Chrome';
+    const poolTileSub = pool.mode === 'pool' ? '只读观察号轮询池' : '未配轮询池，使用单会话';
+    return `${healthNotices(S.health || {})}
+      <div class="grid g4" style="margin-top:4px">
+        ${tile('守护服务', '运行中', '与个人模式共用后台', 'accent-green')}
+        ${tile('观察号池', poolTileVal, poolTileSub, 'accent-blue')}
+        ${tile('团队日配额', `${fmt(tCfg.teamDayCap)} 次`, `冻结复查每 ${tCfg.frozenCheckDays || 7} 天`, 'accent-indigo')}
+        ${tile('AI 助手', ai.enabled ? '已就绪' : '未配置', ai.enabled ? esc(ai.model) : '共用同一份 AI 配置', 'accent-amber')}
+      </div>
+
+      ${sec('团队配置与只读观察号池', '仅作用于团队模式 · 与个人矩阵数据物理隔离')}
+      ${window.TeamUI ? TeamUI.renderSystemSection(S, foldAttr, { standalone: true }) : ''}
+
+      ${sec('全局系统底座', '与个人模式共用同一份配置（改一次两边同时生效，无需重复设置）')}
+      <details class="panel cfg-fold" ${foldAttr('team-shared-base')}>
+        <summary><div class="cfg-fold-hd"><h3>开机自启、定时采集、通知与 AI 配置</h3><span class="fine" style="margin:0">开机自启${autostart.enabled ? '已开' : '未开'} · ${esc(schedSummary)}</span></div></summary>
+        <div class="cfg-fold-body">
+          <div class="ops-bar" style="margin-bottom:4px">
+            <button class="btn" type="button" id="ops-env-check">试运行 / 重新体检环境</button>
+            <div class="ops-note">${opsNote}</div>
+          </div>
+          ${autostartAndSchedHtml}
+          <div style="display:flex;flex-direction:column;gap:10px;margin-top:14px">
+            ${tgFoldHtml}
+            ${aiFoldHtml}
+            ${envFoldHtml}
+          </div>
+          <div class="sys-2col" style="margin-top:14px">
+            <div class="panel sys-feed" style="grid-column:1/-1">
+              <div class="ph"><h3>最近采集动态</h3><span class="note">${runs.length} 条</span></div>
+              <div class="sys-scroll">${runRows}</div>
+            </div>
+          </div>
+          <div style="margin-top:14px">${diagPanelHtml}</div>
+        </div>
+      </details>`;
+  }
+
   return `${healthNotices(S.health || {})}
     <div class="grid g4" style="margin-top:4px">${tile('守护服务', '运行中', '本机常驻监控', 'accent-green')}${tile('Twitter CLI', esc(cliTileVal), esc(cliTileSub), 'accent-blue')}${tile('今日采集调用', quotaVal, quotaSub, 'accent-indigo')}${tile('Telegram 通知', tg.enabled ? '已启用' : '未启用', tg.hasToken ? '已保存 Token' : '尚未配置', 'accent-amber')}</div>
 
-    ${sec('主动采集与开机后台运行', '')}
+    ${sec('主动采集与开机后台运行', '团队口径与观察号池请切换右上角「团队 → 系统」管理')}
     <div class="panel">
       <div class="ops-bar">
         <button class="btn pri" type="button" data-ops-sync="matrix" ${ops.running ? 'disabled' : ''}>立即采集矩阵账号</button>
@@ -819,29 +1008,7 @@ function vSystem() {
         <button class="btn" type="button" id="ops-env-check">试运行 / 重新体检环境</button>
         <div class="ops-note">${opsNote}</div>
       </div>
-      <div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px">
-        <label class="swrow" style="margin:0">
-          <input class="switch" type="checkbox" id="toggle-autostart" ${autostart.enabled ? 'checked' : ''} ${autostart.supported ? '' : 'disabled'}>
-          <span><b>开机自启</b><span style="color:var(--t3);margin-left:8px;font-size:12.5px">${autostart.supported ? '关闭终端窗口也能持续运行' : '当前仅支持 macOS'}</span></span>
-        </label>
-      </div>
-      <details class="cfg-fold" ${foldAttr('sync-sched')} style="margin:12px 0 0;padding:12px 0 0;border-top:1px solid var(--line)">
-        <summary><div class="cfg-fold-hd"><span style="font-size:13.5px;font-weight:600;color:var(--t1)">每日自动定时采集时段</span><span class="mpill">${esc(schedSummary)}</span></div></summary>
-        <div class="cfg-fold-body" style="border-top:0;padding-top:8px">
-          <div class="fine" style="margin:0 0 8px">按上海时间（HH:MM，逗号分隔）触发只读抓数。默认：矩阵 <b>09:30, 21:30</b>、对标 <b>10:00</b>（launchd 在档位后 5 分钟准点执行；建议矩阵不超过 6 档以保护观察号安全）。</div>
-          <div class="btns" style="margin-bottom:8px">
-            <button class="btn" type="button" data-sched-preset="default" style="padding:4px 12px;font-size:12px">默认（早晚 2 档）</button>
-            <button class="btn" type="button" data-sched-preset="balanced" style="padding:4px 12px;font-size:12px">均衡 4 档（09:30 / 13:30 / 18:30 / 22:30）</button>
-            <button class="btn" type="button" data-sched-preset="dense" style="padding:4px 12px;font-size:12px">加密 6 档（每 3 小时）</button>
-          </div>
-          <div class="grid2">
-            <div><label class="lab" for="sched-matrix">矩阵账号采集时段（1–8 档）</label><input class="inp" id="sched-matrix" value="${esc((syncSched.matrix || []).join(', '))}" placeholder="09:30, 21:30"></div>
-            <div><label class="lab" for="sched-bench">参考对标采集时段（0–4 档，留空不自动抓对标）</label><input class="inp" id="sched-bench" value="${esc((syncSched.benchmark || []).join(', '))}" placeholder="10:00"></div>
-            <div style="grid-column:1/-1"><label class="lab" for="sched-team">团队账号采集时段（0–6 档，留空则仅手动触发）</label><input class="inp" id="sched-team" value="${esc((syncSched.team || []).join(', '))}" placeholder="例如：11:00, 22:00（与个人矩阵配额独立隔离）"></div>
-          </div>
-          <div class="btns" style="margin-top:10px"><button class="btn pri" type="button" id="sched-save">保存并同步定时任务</button></div>
-        </div>
-      </details>
+      ${autostartAndSchedHtml}
     </div>
 
     ${sec('定时工作提醒', '')}
@@ -880,11 +1047,10 @@ function vSystem() {
     </div>
 
     ${sec('高级配置', '')}
-    ${window.TeamUI ? TeamUI.renderSystemSection(S, foldAttr) : ''}
     <details class="panel cfg-fold" ${foldAttr('mcp')}>
-      <summary><div class="cfg-fold-hd"><h3>MCP 外部 AI 接入（Claude / Cursor / Codex / T3）</h3><span class="st-chip published"><i>✓</i>${(mcpInfo.tools || []).length || 6} 个工具就绪 · 对标隔离</span></div></summary>
+      <summary><div class="cfg-fold-hd"><h3>MCP 外部 AI 接入（Claude / Cursor / Codex / T3）</h3><span class="st-chip published"><i>${ico('check', { size: 11, stroke: 2.3 })}</i>${(mcpInfo.tools || []).length || 6} 个工具就绪 · 对标隔离</span></div></summary>
       <div class="cfg-fold-body">
-        <div class="fine" style="margin:0 0 8px">将下方本地 stdio MCP 配置粘贴到 Claude Desktop、Cursor、Codex 或 T3 Code 后，你的外部 AI 即可直接读取全量矩阵数据、环比走势、发帖热力图、异常诊断与独立对标参考，并写回「明日运营建议」。默认工具仅读取矩阵账号，对标账号仅在专用对比工具中独立提供。</div>
+        <div class="fine" style="margin:0 0 8px">将下方本地 stdio MCP 配置粘贴到 Claude Desktop、Cursor、Codex 或 T3 Code 后，你的外部 AI 即可直接读取全量矩阵数据、环比走势、发帖热力图、异常诊断与独立对标参考，并写回「今日 AI 建议」。默认工具仅读取矩阵账号，对标账号仅在专用对比工具中独立提供。</div>
         ${mcpToolsHtml ? `<div class="mcp-tools">${mcpToolsHtml}</div>` : ''}
         <div class="agent-prompt" style="border-top:0;margin-top:4px;padding-top:0">
           <div class="agent-prompt-bar">
@@ -917,66 +1083,9 @@ function vSystem() {
       </div>
     </details>
 
-    <details class="panel cfg-fold" ${foldAttr('tg')}>
-      <summary><div class="cfg-fold-hd"><h3>Telegram 通知</h3><span class="fine" style="margin:0">${tgSummary}</span></div></summary>
-      <div class="cfg-fold-body">
-        <label class="swrow" style="margin-top:0"><input class="switch" type="checkbox" id="tg-enabled" ${tg.enabled ? 'checked' : ''}><span>启用新评论 / 爆款起飞 / 异常限流与每日简报推送</span></label>
-        <label class="lab" for="tg-token">Bot Token</label>
-        <input class="inp" id="tg-token" type="password" autocomplete="off" placeholder="${tg.hasToken ? '已保存，留空保留原 Token' : '从 @BotFather 获取的 Bot Token'}">
-        <label class="lab" for="tg-chat">Chat ID</label>
-        <input class="inp" id="tg-chat" value="${esc(tg.chatId || '')}" placeholder="接收消息的个人或群组 Chat ID">
-        <div class="btns">
-          <button class="btn pri" type="button" id="tg-save">保存配置</button>
-          <button class="btn" type="button" id="tg-test">测试发送</button>
-        </div>
-      </div>
-    </details>
-
-    <details class="panel cfg-fold" ${foldAttr('ai')}>
-      <summary><div class="cfg-fold-hd"><h3>AI API Key</h3><span class="fine" style="margin:0">${aiSummary}</span></div></summary>
-      <div class="cfg-fold-body">
-        <div class="btns" style="margin-bottom:8px">
-          <button class="btn" type="button" data-ai-preset="deepseek">DeepSeek</button>
-          <button class="btn" type="button" data-ai-preset="openai">OpenAI</button>
-          <button class="btn" type="button" data-ai-preset="openrouter">OpenRouter</button>
-          <button class="btn" type="button" data-ai-preset="gemini">Gemini 兼容</button>
-          <button class="btn" type="button" data-ai-preset="ollama">Ollama 本地</button>
-        </div>
-        <div class="grid2">
-          <div>
-            <label class="lab" for="ai-base-url">Base URL</label>
-            <input class="inp" id="ai-base-url" value="${esc(ai.baseUrl || '')}" placeholder="例如 https://api.deepseek.com/v1">
-          </div>
-          <div>
-            <label class="lab" for="ai-model">Model 模型名</label>
-            <input class="inp" id="ai-model" value="${esc(ai.model || '')}" placeholder="例如 deepseek-chat / gpt-4o-mini">
-          </div>
-        </div>
-        <label class="lab" for="ai-key">API Key（本地 Ollama 可留空）</label>
-        <input class="inp" id="ai-key" type="password" autocomplete="off" placeholder="${ai.hasKey ? '已保存，留空保留原 API Key' : '输入你的 API Key（仅保存在本机 600 权限文件）'}">
-        <div class="btns" style="margin-top:12px">
-          <button class="btn pri" type="button" id="ai-save">保存 AI 配置</button>
-          <button class="btn" type="button" id="ai-generate">立即用 AI 生成今日建议</button>
-        </div>
-      </div>
-    </details>
-
-    <details class="panel cfg-fold" ${foldAttr('env')}>
-      <summary><div class="cfg-fold-hd"><h3>采集环境与 AI 自动安装引导</h3>${envSummaryTag}</div></summary>
-      <div class="cfg-fold-body">
-        ${envBody}
-        <div class="agent-prompt">
-          <div class="agent-prompt-bar">
-            <span style="font-size:13px;color:var(--t2)"><b>懒人自动配置</b>：不想手动装环境？一键复制 Prompt 发给 Claude / Codex / Cursor 等 AI Agent 自动帮你装好</span>
-            <button class="btn pri" type="button" id="copy-agent-prompt">复制 AI 自动安装 Prompt</button>
-          </div>
-          <details style="margin-top:6px;border-top:0;padding:4px 0 0">
-            <summary style="font-size:12px;color:var(--t3)">预览完整自动安装 Prompt</summary>
-            <pre>${esc(AGENT_INSTALL_PROMPT)}</pre>
-          </details>
-        </div>
-      </div>
-    </details>
+    ${tgFoldHtml}
+    ${aiFoldHtml}
+    ${envFoldHtml}
 
     <div class="sys-2col">
       <div class="panel sys-tasks">
@@ -1000,13 +1109,7 @@ function vSystem() {
     </div>` : ''}
 
     ${sec('故障排查与诊断日志', '自动脱敏（抹除密钥、Token 与本机用户名），遇到异常可一键复制或下载发给开发者复现')}
-    <div class="panel" style="flex-direction:row;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px">
-      <div class="fine" style="margin:0;flex:1;min-width:260px">包含运行环境、数据库规模、最近采集状态、后端报错与本次会话前端异常（当前前端异常 ${clientErrors.length} 条）。绝不含任何密钥与隐私口令。</div>
-      <div class="btns" style="margin:0;flex-shrink:0">
-        <button class="btn pri" type="button" id="diag-copy">复制脱敏诊断日志</button>
-        <button class="btn" type="button" id="diag-download">下载诊断文件 (.txt)</button>
-      </div>
-    </div>`;
+    ${diagPanelHtml}`;
 }
 
 function renderReminderModal() {
@@ -1036,7 +1139,7 @@ function renderReminderModal() {
 function isEditingForm() {
   if (window.TeamUI?.hasUnsavedForm?.()) return true;
   const ae = document.activeElement;
-  return Boolean(ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName) && /^(wl|kpi|tg|ai|rem|sched|tm|obs)-/.test(ae.id || ''));
+  return Boolean(ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName) && /^(wl|kpi|tg|ai|rem|sched|tm|obs|ops|sop|exp)-/.test(ae.id || ''));
 }
 function render() {
   const activeEl = document.activeElement;
@@ -1050,7 +1153,7 @@ function render() {
   if (key === 'team' && workspaceMode !== 'team') {
     workspaceMode = 'team';
     try { localStorage.setItem('xm_workspace_mode', 'team'); } catch { /* 忽略 */ }
-  } else if (['screen', 'matrix', 'traffic', 'calendar', 'watchlist', 'posts', 'post'].includes(key) && workspaceMode !== 'personal') {
+  } else if (['screen', 'ops', 'matrix', 'traffic', 'calendar', 'watchlist', 'posts', 'post'].includes(key) && workspaceMode !== 'personal') {
     workspaceMode = 'personal';
     try { localStorage.setItem('xm_workspace_mode', 'personal'); } catch { /* 忽略 */ }
   }
@@ -1063,6 +1166,7 @@ function render() {
   };
   const views = {
     screen: vScreen,
+    ops: vOps,
     matrix: vMatrix,
     traffic: vTraffic,
     calendar: vCalendar,
@@ -1079,6 +1183,7 @@ function render() {
   after = () => {};
   $('#app').innerHTML = topbar(S, navActive, workspaceMode) + view() + renderReminderModal();
   after();
+  window.FX?.afterRender?.(navActive);
   if (focusKeep) {
     const nextEl = document.getElementById(focusKeep.id);
     if (nextEl) {
@@ -1087,6 +1192,122 @@ function render() {
     }
   }
   syncProbePoll();
+  renderAiWidget(navActive);
+}
+
+// 方案 7A：右下角克制悬浮 AI 助手（仅在配置了 AI API Key 时渲染，未配置完全隐身）
+const aiChat = {
+  open: false,
+  busy: false,
+  mode: 'personal',
+  page: 'screen',
+  messages: [],
+  draft: '',
+};
+
+function aiQuickPrompts(mode, page) {
+  if (mode === 'team') {
+    return ['本周团队整体表现如何？', '哪些账号或成员异常最多？', '下周团队运营重点是什么？'];
+  }
+  if (page === 'ops') {
+    return ['解释一下今天的 AI 建议', '红牌账号优先怎么处理？', '给今天下一条发帖写 3 条首评'];
+  }
+  return ['近 7 天哪个号表现最好？', '哪些账号目前风险最高？', '今天最值得做的 3 件事'];
+}
+
+function formatAiReplyHtml(text = '') {
+  return esc(String(text || '').trim())
+    .replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')
+    .replace(/\n/g, '<br>');
+}
+
+function ensureAiWidgetRoot() {
+  let root = document.getElementById('ai-widget-root');
+  if (!root) {
+    root = document.createElement('div');
+    root.id = 'ai-widget-root';
+    document.body.appendChild(root);
+  }
+  return root;
+}
+
+function renderAiWidget(pageKey = aiChat.page) {
+  aiChat.page = pageKey || aiChat.page;
+  const root = ensureAiWidgetRoot();
+  if (!S?.ai?.enabled) {
+    root.innerHTML = '';
+    return;
+  }
+  // 切换个人/团队模式时自动清空上一次不同工作区的对话，保证数据隔离
+  if (aiChat.mode !== workspaceMode) {
+    aiChat.mode = workspaceMode;
+    aiChat.messages = [];
+  }
+  if (!aiChat.open) {
+    root.innerHTML = `<button type="button" class="ai-fab" id="ai-fab-btn" aria-label="打开 AI 运营助手" data-tip="随手问 AI（基于当前${workspaceMode === 'team' ? '团队' : '个人'}真实数据）">${ico('sparkles', { size: 19 })}</button>`;
+    return;
+  }
+  const quickBtns = aiQuickPrompts(workspaceMode, aiChat.page)
+    .map(q => `<button type="button" class="ai-quick-btn" data-ai-quick="${esc(q)}" ${aiChat.busy ? 'disabled' : ''}>${esc(q)}</button>`)
+    .join('');
+
+  const bodyHtml = aiChat.messages.length
+    ? aiChat.messages.map(m => `<div class="ai-msg ${m.role === 'user' ? 'is-user' : 'is-ai'}"><div class="ai-bubble">${m.role === 'user' ? esc(m.content) : formatAiReplyHtml(m.content)}</div></div>`).join('')
+    : `<div class="ai-welcome">
+        <div class="ai-welcome-t">你可以直接问我关于当前${workspaceMode === 'team' ? '团队' : '个人矩阵'}数据、异常诊断或实操建议的问题。</div>
+        <div class="ai-quick-list">${quickBtns}</div>
+      </div>`;
+
+  const typingHtml = aiChat.busy
+    ? '<div class="ai-msg is-ai"><div class="ai-bubble is-busy"><span class="spin-dot"></span><span>正在结合最新数据思考…</span></div></div>'
+    : '';
+
+  root.innerHTML = `<div class="ai-chat-pop panel" role="dialog" aria-label="AI 运营助手">
+    <div class="ai-chat-hd">
+      <div class="ai-chat-id">
+        ${icoBox('sparkles', 'accent', 14)}
+        <b>AI 运营助手</b>
+        <span class="b-tag">${workspaceMode === 'team' ? '团队数据' : '个人数据'}</span>
+      </div>
+      <div class="ai-chat-tools">
+        ${aiChat.messages.length ? `<button type="button" class="ops-link-btn" id="ai-chat-clear" style="font-size:12px">清空</button>` : ''}
+        <button type="button" class="ico-btn" id="ai-chat-close" aria-label="关闭">${ico('x', { size: 15 })}</button>
+      </div>
+    </div>
+    <div class="ai-chat-body" id="ai-chat-body">${bodyHtml}${typingHtml}</div>
+    <form class="ai-chat-ft" id="ai-chat-form">
+      <input class="inp" id="ai-chat-input" type="text" value="${esc(aiChat.draft)}" placeholder="输入问题，回车发送…" autocomplete="off" ${aiChat.busy ? 'disabled' : ''}>
+      <button type="submit" class="btn pri sm" id="ai-chat-send" ${aiChat.busy ? 'disabled' : ''}>发送</button>
+    </form>
+  </div>`;
+  const sc = document.getElementById('ai-chat-body');
+  if (sc) sc.scrollTop = sc.scrollHeight;
+}
+
+async function sendAiChatQuestion(rawText) {
+  const q = String(rawText || '').trim();
+  if (!q || aiChat.busy) return;
+  const history = aiChat.messages.slice(-6);
+  aiChat.messages.push({ role: 'user', content: q });
+  aiChat.draft = '';
+  aiChat.busy = true;
+  renderAiWidget();
+  try {
+    const res = await postJson('/api/ai', {
+      action: 'chat',
+      question: q,
+      history,
+      mode: workspaceMode,
+      page: aiChat.page,
+    });
+    aiChat.messages.push({ role: 'assistant', content: res.reply || '暂无回答' });
+  } catch (err) {
+    aiChat.messages.push({ role: 'assistant', content: `请求失败：${err.message}` });
+  } finally {
+    aiChat.busy = false;
+    renderAiWidget();
+    document.getElementById('ai-chat-input')?.focus();
+  }
 }
 function syncProbePoll() {
   const needPoll = (S?.watchlist || []).some(item => item.status === 'checking')
@@ -1113,6 +1334,7 @@ async function load() {
       postCache.clear();
       calCache.clear();
       window.TeamUI?.invalidate();
+      window.OpsUI?.invalidate();
     }
     lastRunSig = sig;
     S = next;
@@ -1123,12 +1345,44 @@ async function load() {
   }
 }
 document.addEventListener('click', async (event) => {
+  if (event.target.closest?.('#ai-fab-btn')) {
+    aiChat.open = true;
+    renderAiWidget();
+    document.getElementById('ai-chat-input')?.focus();
+    return;
+  }
+  if (event.target.closest?.('#ai-chat-close')) {
+    aiChat.open = false;
+    renderAiWidget();
+    return;
+  }
+  if (event.target.closest?.('#ai-chat-clear')) {
+    aiChat.messages = [];
+    aiChat.draft = '';
+    renderAiWidget();
+    return;
+  }
+  const aiQuick = event.target.closest?.('[data-ai-quick]');
+  if (aiQuick) {
+    sendAiChatQuestion(aiQuick.dataset.aiQuick);
+    return;
+  }
+  const themeBtn = event.target.closest?.('[data-theme-toggle]');
+  if (themeBtn && window.FX?.toggleTheme) {
+    const next = window.FX.toggleTheme();
+    toast(next === 'dark' ? '已切换至星辰深色' : '已切换至白天浅色', 1500);
+    render();
+    return;
+  }
+  const openOpt = document.querySelector('details.opt-pop[open]');
+  if (openOpt && !openOpt.contains(event.target)) openOpt.removeAttribute('open');
   const wsBtn = event.target.closest('[data-ws-mode]');
   if (wsBtn) {
     setWorkspaceMode(wsBtn.dataset.wsMode, { navigate: true });
     return;
   }
   if (window.TeamUI && await TeamUI.handleClick(event, { render, load })) return;
+  if (window.OpsUI && await OpsUI.handleClick(event, { render, load })) return;
   if (event.target.id === 'rem-done-all') {
     modalDismissed = true;
     try { await postJson('/api/reminders', { action: 'complete_all' }); toast('已全部标为已读'); await load(); }
@@ -1454,7 +1708,7 @@ document.addEventListener('click', async (event) => {
     event.target.textContent = '正在分析生成中…';
     try {
       await postJson('/api/ai', { action: 'generate' });
-      toast('已生成最新明日运营建议，去矩阵页查看');
+      toast('已生成最新今日 AI 建议，去运营页查看');
       await load();
     } catch (error) { toast(error.message); }
     finally { if (event.target.isConnected) { event.target.disabled = false; event.target.textContent = oldText; } }
@@ -1704,6 +1958,21 @@ document.addEventListener('change', async (event) => {
     }
     return;
   }
+  if (input.matches?.('[data-ops-sop]')) {
+    const handle = input.dataset.opsSop;
+    const sopId = input.value;
+    input.disabled = true;
+    try {
+      const res = await postJson('/api/ops', { action: 'account_meta', handle, sopId });
+      window.OpsUI?.invalidate();
+      toast(res.autoLoggedExp ? '已切换 SOP，并自动抓拍变量实验基线' : '已更新 SOP 策略');
+      await load();
+    } catch (error) {
+      toast(error.message);
+      render();
+    }
+    return;
+  }
   if (!input.matches?.('[data-enable]')) return;
   input.disabled = true;
   try { await postWatch({ action: 'enable', handle: input.dataset.enable, enabled: input.checked }); await load(); }
@@ -1775,7 +2044,24 @@ document.addEventListener('focusout', (event) => {
   if (event.target.closest?.('.anom-chip')) hideAnomPop();
 });
 document.addEventListener('input', (event) => {
+  if (event.target?.id === 'ai-chat-input') {
+    aiChat.draft = event.target.value;
+    return;
+  }
   if (window.TeamUI) TeamUI.handleInput(event, { render, load });
+});
+document.addEventListener('submit', (event) => {
+  if (event.target?.id === 'ai-chat-form') {
+    event.preventDefault();
+    const val = document.getElementById('ai-chat-input')?.value || aiChat.draft;
+    sendAiChatQuestion(val);
+  }
+});
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && aiChat.open) {
+    aiChat.open = false;
+    renderAiWidget();
+  }
 });
 addEventListener('scroll', hideAnomPop, true);
 addEventListener('hashchange', () => { hideAnomPop(); window.TeamUI?.closeDrawer?.(); if (S) { render(); scrollTo(0, 0); } });

@@ -10,14 +10,29 @@ import { COOKIE_NAME, cookieHeader, ensureAccessKey, readCookie, verifyAccess } 
 import { requestAllowed } from './lib/guard.mjs';
 import { readTunnel } from './lib/tunnel.mjs';
 import { readBriefing } from './lib/insights.mjs';
-import { generateAiBriefing, readAiConfig, writeAiConfig } from './lib/ai-briefing.mjs';
+import { askAiAssistant, generateAiBriefing, readAiConfig, writeAiConfig } from './lib/ai-briefing.mjs';
 import { computeKpiProgress, writeKpiConfig } from './lib/kpi.mjs';
 import { loadAccountAnalytics, loadAccountCurves, loadMatrixBundle, loadPausedAccounts, loadPosts, rangeSinceIso } from './lib/matrix-query.mjs';
 import { TOOL_DEFS } from './lib/mcp-tools.mjs';
 import { TEAM_TOOL_DEFS } from './lib/mcp-team-tools.mjs';
 import { readTelegramConfig, sendTelegramText, writeTelegramConfig } from './lib/notify.mjs';
 import { listObserversPublic, removeObserver, resetObserverCooldown, testObserver, upsertObserver } from './lib/observer-pool.mjs';
+import { createObserverLoginController } from './lib/observer-auth.mjs';
 import { buildDiagnosticsReport, createOpsController, defaultEnvRunner, getAutostartStatus, loadCalendarMonth, loadPostDetail, saveSyncSchedule, setAutostart } from './lib/ops.mjs';
+import {
+  addExperiment,
+  applyRescueDecision,
+  batchCheckin,
+  buildOpsMapForOverview,
+  buildOpsWorkbench,
+  deleteExperiment,
+  renderPlaybookMarkdown,
+  shanghaiTimeHM,
+  toggleCheckin,
+  updateAccountOpsMeta,
+  updateExperimentVerdict,
+} from './lib/ops-advisor.mjs';
+import { deleteSopTemplate, resetSopTemplates, upsertSopTemplate } from './lib/sop-store.mjs';
 import { applyReminderAction, dispatchDueRemindersToTelegram, evaluateReminders } from './lib/reminders.mjs';
 import { loadStoredReports, rebuildReports } from './lib/reports.mjs';
 import { backupDatabase } from './lib/backup.mjs';
@@ -68,14 +83,19 @@ const REJECT_HTML = `<!doctype html>
 
 const STATIC_FILES = {
   '/static/mt.css': ['web/mt.css', 'text/css; charset=utf-8'],
+  '/static/icons.js': ['web/icons.js', 'text/javascript; charset=utf-8'],
   '/static/mt.js': ['web/mt.js', 'text/javascript; charset=utf-8'],
   '/static/editorial.js': ['web/editorial.js', 'text/javascript; charset=utf-8'],
+  '/static/ops.js': ['web/ops.js', 'text/javascript; charset=utf-8'],
   '/static/team.js': ['web/team.js', 'text/javascript; charset=utf-8'],
   '/static/app.js': ['web/app.js', 'text/javascript; charset=utf-8'],
+  '/static/fx.js': ['web/fx.js', 'text/javascript; charset=utf-8'],
   '/static/metrics.js': ['web/metrics.js', 'text/javascript; charset=utf-8'],
   '/static/icon-180.png': ['web/icon-180.png', 'image/png'],
   '/static/icon-512.png': ['web/icon-512.png', 'image/png'],
   '/static/x.svg': ['web/logos/x.svg', 'image/svg+xml'],
+  '/static/fonts/Geist-Variable.woff2': ['web/fonts/Geist-Variable.woff2', 'font/woff2'],
+  '/static/fonts/GeistMono-Variable.woff2': ['web/fonts/GeistMono-Variable.woff2', 'font/woff2'],
 };
 
 function acceptsGzip(req) {
@@ -94,7 +114,7 @@ function send(res, code, body, type = 'application/json; charset=utf-8', extra =
   res.end(raw);
 }
 
-const FINGERPRINT_FILES = ['monitor.db', 'monitor.db-wal', 'briefing.json', 'kpi.json', 'telegram.json', 'ai.json', 'reminders.json', 'quota.json', 'watchlist.csv', 'team.json', 'observers.json'];
+const FINGERPRINT_FILES = ['monitor.db', 'monitor.db-wal', 'briefing.json', 'kpi.json', 'telegram.json', 'ai.json', 'reminders.json', 'quota.json', 'watchlist.csv', 'team.json', 'observers.json', 'sop-templates.json'];
 function dataFingerprint(dataDir, opsState, epoch) {
   const parts = [String(epoch), shanghaiDate(new Date()), opsState.running ? '1' : '0', opsState.finishedAt || '', opsState.env?.checkedAt || ''];
   for (const name of FINGERPRINT_FILES) {
@@ -127,7 +147,7 @@ function aiPublicStatus(dataDir) {
   };
 }
 
-function statusBody(dataDir, db, opsState = null, teamProbe = null) {
+function statusBody(dataDir, db, opsState = null, teamProbe = null, observerLoginState = null) {
   const tunnel = readTunnel(dataDir);
   const now = new Date();
   const posts60 = loadPosts(db, now, { days: 60 });
@@ -135,7 +155,8 @@ function statusBody(dataDir, db, opsState = null, teamProbe = null) {
   const posts = posts60.filter(p => p.createdAt && p.createdAt >= since30);
   const matrixViews = loadMatrixBundle(db, now, posts60);
   const matrix = matrixViews['7d'].rows;
-  const listed = db.prepare(`SELECT handle, list, "group" AS group_name, display_name, enabled, note, status, status_detail, last_ok_at FROM watchlist WHERE list IN ('matrix','benchmark') ORDER BY CASE WHEN list='matrix' THEN 0 ELSE 1 END, handle`).all();
+  const listed = db.prepare(`SELECT handle, list, "group" AS group_name, display_name, enabled, note, status, status_detail, last_ok_at, added_at, sop_id, stage_override, warming_start, account_role, is_blue_v FROM watchlist WHERE list IN ('matrix','benchmark') ORDER BY CASE WHEN list='matrix' THEN 0 ELSE 1 END, handle`).all();
+  const { opsMap, templates: sopTemplates } = buildOpsMapForOverview(db, dataDir, { now, posts, bundle: matrixViews });
   const issues = [
     ...healthIssues({
       accounts: listed.map(account => ({ identity: account.handle, status: account.status, enabled: account.enabled !== 0, lastSuccess: account.last_ok_at })),
@@ -175,7 +196,15 @@ function statusBody(dataDir, db, opsState = null, teamProbe = null) {
       note: account.note || '',
       status: account.status || 'pending',
       detail: account.status_detail || '',
+      added_at: account.added_at || '',
+      sop_id: account.sop_id || '',
+      stage_override: account.stage_override || '',
+      warming_start: account.warming_start || '',
+      account_role: account.account_role || '',
+      is_blue_v: Number(account.is_blue_v) === 1,
     })),
+    opsMap,
+    sopTemplates,
     matrix,
     matrixViews,
     pausedAccounts: loadPausedAccounts(db, now, posts),
@@ -203,6 +232,7 @@ function statusBody(dataDir, db, opsState = null, teamProbe = null) {
     syncSchedule: readSyncSchedule(dataDir),
     teamConfig: readTeamConfig(dataDir),
     observers: listObserversPublic(dataDir, now),
+    observerLogin: observerLoginState || { supported: false, state: 'idle', label: '', message: '' },
     teamProbe: teamProbe || { active: false, seq: 0 },
     ops: opsState || { running: false, task: '', startedAt: '', finishedAt: '', lastResult: null, lastError: '', env: null },
     briefing: readBriefing(dataDir),
@@ -286,7 +316,8 @@ function readJson(req, { maxBytes = 20000 } = {}) {
   });
 }
 
-export function createHandler({ appRoot, dataDir, key, db, twitterBin = 'twitter', allowedHosts = [], probeRunner, envRunner, fetchImpl }) {
+export function createHandler({ appRoot, dataDir, key, db, twitterBin = 'twitter', allowedHosts = [], probeRunner, envRunner, fetchImpl, observerLoginCtrl }) {
+  const observerLogin = observerLoginCtrl || createObserverLoginController();
   const probing = new Set();
   const probeQueue = [];
   let probeWorkerActive = false;
@@ -294,11 +325,13 @@ export function createHandler({ appRoot, dataDir, key, db, twitterBin = 'twitter
   const staticCache = new Map();
   let cacheEpoch = 0;
   let statusCache = { fp: '', raw: null, gz: null };
+  let opsWbCache = { key: '', raw: null, gz: null };
   const teamCache = new Map();
   const TEAM_CACHE_MAX = 40;
   const invalidateCache = () => {
     cacheEpoch += 1;
     statusCache = { fp: '', raw: null, gz: null };
+    opsWbCache = { key: '', raw: null, gz: null };
     teamCache.clear();
   };
   const sendCachedTeamJson = (req, res, viewerOwner, url, computeFn) => {
@@ -454,6 +487,19 @@ export function createHandler({ appRoot, dataDir, key, db, twitterBin = 'twitter
           invalidateCache();
           return send(res, 200, { ok: true, briefing });
         }
+        if (body.action === 'chat') {
+          const result = await askAiAssistant({
+            db,
+            dataDir,
+            question: body.question,
+            history: body.history,
+            mode: body.mode,
+            page: body.page,
+            config: current,
+            fetchImpl: fetchImpl || fetch,
+          });
+          return send(res, 200, result);
+        }
         const keyVal = String(body.apiKey || '').trim() || current.apiKey;
         const baseUrl = String(body.baseUrl ?? current.baseUrl).trim();
         const model = String(body.model ?? current.model).trim();
@@ -498,6 +544,72 @@ export function createHandler({ appRoot, dataDir, key, db, twitterBin = 'twitter
         }
         if (body.action === 'schedule') {
           const result = saveSyncSchedule({ matrix: body.matrix, benchmark: body.benchmark, team: body.team }, { dataDir, port });
+          invalidateCache();
+          return send(res, 200, result);
+        }
+        if (body.action === 'checkin') {
+          const result = toggleCheckin(db, {
+            day: body.day,
+            handle: body.handle,
+            taskType: body.taskType,
+            slotKey: body.slotKey,
+            done: body.done !== false && body.done !== 0,
+            note: body.note,
+          });
+          invalidateCache();
+          return send(res, 200, result);
+        }
+        if (body.action === 'rescue_decision') {
+          const result = applyRescueDecision(db, {
+            day: body.day,
+            handles: body.handles || (body.handle ? [body.handle] : []),
+            decision: body.decision,
+          });
+          invalidateCache();
+          return send(res, 200, result);
+        }
+        if (body.action === 'batch_checkin') {
+          const result = batchCheckin(db, {
+            day: body.day,
+            items: body.items,
+            done: body.done !== false && body.done !== 0,
+            note: body.note,
+          });
+          invalidateCache();
+          return send(res, 200, result);
+        }
+        if (body.action === 'account_meta') {
+          const result = updateAccountOpsMeta(db, dataDir, body.handle, body);
+          invalidateCache();
+          return send(res, 200, result);
+        }
+        if (body.action === 'sop_save') {
+          const result = upsertSopTemplate(dataDir, body.template || body);
+          invalidateCache();
+          return send(res, 200, { ok: true, ...result });
+        }
+        if (body.action === 'sop_delete') {
+          const result = deleteSopTemplate(dataDir, body.id);
+          invalidateCache();
+          return send(res, 200, { ok: true, ...result });
+        }
+        if (body.action === 'sop_reset') {
+          const result = resetSopTemplates(dataDir);
+          invalidateCache();
+          return send(res, 200, { ok: true, ...result });
+        }
+        if (body.action === 'experiment_add') {
+          const result = addExperiment(db, dataDir, body);
+          invalidateCache();
+          return send(res, 200, result);
+        }
+        if (body.action === 'experiment_verdict') {
+          const result = updateExperimentVerdict(db, body.id, { verdict: body.verdict, verdictNote: body.verdictNote });
+          invalidateCache();
+          return send(res, 200, result);
+        }
+        if (body.action === 'experiment_delete') {
+          const result = deleteExperiment(db, body.id);
           invalidateCache();
           return send(res, 200, result);
         }
@@ -599,6 +711,19 @@ export function createHandler({ appRoot, dataDir, key, db, twitterBin = 'twitter
           invalidateCache();
           return send(res, 200, result);
         }
+        if (action === 'browser_login_start') {
+          const login = await observerLogin.start({
+            dataDir,
+            label: body.label,
+            proxy: body.proxy,
+            onCaptured: invalidateCache,
+          });
+          return send(res, 200, { ok: true, login });
+        }
+        if (action === 'browser_login_cancel') {
+          const login = observerLogin.cancel();
+          return send(res, 200, { ok: true, login });
+        }
         return send(res, 400, { error: '不支持的观察号池操作' });
       } catch (error) { return send(res, 400, { error: error.message }); }
     }
@@ -608,12 +733,20 @@ export function createHandler({ appRoot, dataDir, key, db, twitterBin = 'twitter
     }
     req.resume();
     if (url.pathname === '/api/health') return send(res, 200, { ok: true, product: 'x-matrix-monitor', empty: true });
+    if (url.pathname === '/api/observers/login-status') {
+      return send(res, 200, {
+        ok: true,
+        login: observerLogin.getState(),
+        observers: listObserversPublic(dataDir, new Date()),
+      }, 'application/json; charset=utf-8', {}, req);
+    }
     if (url.pathname === '/api/status') {
       const opsState = ops.getState();
       const teamProbe = { active: probing.size > 0, seq: probeDoneSeq };
-      const fp = `${dataFingerprint(dataDir, opsState, cacheEpoch)}|p:${teamProbe.active ? 1 : 0}:${teamProbe.seq}`;
+      const obsLoginState = observerLogin.getState();
+      const fp = `${dataFingerprint(dataDir, opsState, cacheEpoch)}|p:${teamProbe.active ? 1 : 0}:${teamProbe.seq}|ol:${obsLoginState.state}:${obsLoginState.finishedAt || ''}`;
       if (statusCache.fp !== fp || !statusCache.raw) {
-        const jsonBuf = Buffer.from(JSON.stringify(statusBody(dataDir, db, opsState, teamProbe)), 'utf8');
+        const jsonBuf = Buffer.from(JSON.stringify(statusBody(dataDir, db, opsState, teamProbe, obsLoginState)), 'utf8');
         statusCache = { fp, raw: jsonBuf, gz: null };
       }
       if (acceptsGzip(req) && statusCache.raw.length > 2048) {
@@ -651,6 +784,44 @@ export function createHandler({ appRoot, dataDir, key, db, twitterBin = 'twitter
     if (url.pathname === '/api/diagnostics') {
       const text = buildDiagnosticsReport({ db, dataDir, opsState: ops.getState(), now: new Date() });
       return send(res, 200, { generatedAt: new Date().toISOString(), text }, 'application/json; charset=utf-8', {}, req);
+    }
+    if (url.pathname === '/api/ops/workbench') {
+      try {
+        const now = new Date();
+        const seed = url.searchParams.get('seed') || '';
+        const cacheKey = `${dataFingerprint(dataDir, ops.getState(), cacheEpoch)}|${shanghaiDate(now)}|${shanghaiTimeHM(now)}|${seed}`;
+        if (opsWbCache.key !== cacheKey || !opsWbCache.raw) {
+          const wb = buildOpsWorkbench(db, dataDir, { now, seed, autoDetectShifts: true });
+          opsWbCache = { key: cacheKey, raw: Buffer.from(JSON.stringify(wb), 'utf8'), gz: null };
+        }
+        if (acceptsGzip(req) && opsWbCache.raw.length > 2048) {
+          if (!opsWbCache.gz) opsWbCache.gz = zlib.gzipSync(opsWbCache.raw, { level: 6 });
+          res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'content-encoding': 'gzip', vary: 'Accept-Encoding', ...SECURITY });
+          res.end(opsWbCache.gz);
+          return;
+        }
+        res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', ...SECURITY });
+        res.end(opsWbCache.raw);
+        return;
+      } catch (error) {
+        return send(res, 400, { error: error.message });
+      }
+    }
+    if (url.pathname === '/api/ops/export-playbook') {
+      try {
+        const now = new Date();
+        const wb = buildOpsWorkbench(db, dataDir, { now, autoDetectShifts: false });
+        const markdown = renderPlaybookMarkdown(wb);
+        const filename = `x-matrix-ops-playbook-${wb.today}.md`;
+        if (url.searchParams.get('download') === '1') {
+          return send(res, 200, markdown, 'text/markdown; charset=utf-8', {
+            'content-disposition': `attachment; filename="${filename}"`,
+          }, req);
+        }
+        return send(res, 200, { today: wb.today, filename, markdown }, 'application/json; charset=utf-8', {}, req);
+      } catch (error) {
+        return send(res, 400, { error: error.message });
+      }
     }
     if (url.pathname === '/api/team/config') {
       const now = new Date();
@@ -810,15 +981,17 @@ export function createHandler({ appRoot, dataDir, key, db, twitterBin = 'twitter
       let entry = staticCache.get(full);
       if (!entry || entry.mtimeMs !== st.mtimeMs || entry.size !== st.size) {
         const raw = fs.readFileSync(full);
-        entry = { mtimeMs: st.mtimeMs, size: st.size, raw, gz: raw.length > 2048 ? zlib.gzipSync(raw, { level: 6 }) : null };
+        const compressible = !/^font\/|^image\/png/.test(file[1]);
+        entry = { mtimeMs: st.mtimeMs, size: st.size, raw, gz: compressible && raw.length > 2048 ? zlib.gzipSync(raw, { level: 6 }) : null };
         staticCache.set(full, entry);
       }
+      const cacheHdr = /^font\//.test(file[1]) ? { 'cache-control': 'public, max-age=31536000, immutable' } : {};
       if (entry.gz && acceptsGzip(req)) {
-        res.writeHead(200, { 'content-type': file[1], 'content-encoding': 'gzip', vary: 'Accept-Encoding', ...SECURITY });
+        res.writeHead(200, { 'content-type': file[1], 'content-encoding': 'gzip', vary: 'Accept-Encoding', ...cacheHdr, ...SECURITY });
         res.end(entry.gz);
         return;
       }
-      res.writeHead(200, { 'content-type': file[1], ...SECURITY });
+      res.writeHead(200, { 'content-type': file[1], ...cacheHdr, ...SECURITY });
       res.end(entry.raw);
       return;
     }
@@ -827,6 +1000,7 @@ export function createHandler({ appRoot, dataDir, key, db, twitterBin = 'twitter
     return send(res, 404, '<!doctype html><meta charset="utf-8"><title>没有这一页</title><p>没有这一页。</p>', 'text/html; charset=utf-8');
   };
   handle.invalidateCache = invalidateCache;
+  handle.cleanup = () => observerLogin.cancel({ forceSync: true });
   return handle;
 }
 
@@ -874,6 +1048,7 @@ export async function startServer(options = {}) {
   fs.writeFileSync(pidFile, `${process.pid}\n`, { mode: 0o600 });
   server.on('close', () => {
     clearInterval(timer);
+    try { handler.cleanup?.(); } catch { /* 忽略清理异常 */ }
     try { if (fs.readFileSync(pidFile, 'utf8').trim() === String(process.pid)) fs.rmSync(pidFile, { force: true }); } catch { /* 已经清掉 */ }
     try { db.close(); } catch { /* 已经关闭 */ }
   });

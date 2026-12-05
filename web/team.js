@@ -58,7 +58,60 @@
     importText: '',
     importPreview: null,
     addOpen: false,
+    obsGuideOpen: false,
+    obsLoginStatus: null,
+    obsLoginPollTimer: null,
   };
+
+  function parseCookieJsonText(raw) {
+    const s = String(raw || '').trim();
+    if (!s) return null;
+    try {
+      const parsed = JSON.parse(s);
+      const list = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.cookies) ? parsed.cookies : []);
+      let authToken = '';
+      let ct0 = '';
+      for (const item of list) {
+        const name = String(item?.name || '').trim();
+        const val = String(item?.value || '').trim();
+        if (name === 'auth_token' && val) authToken = val;
+        if (name === 'ct0' && val) ct0 = val;
+      }
+      if (authToken || ct0) return { authToken, ct0 };
+    } catch { /* 非 JSON 继续尝试键值正则 */ }
+    const mAuth = s.match(/auth_token["'\s:=]+([0-9a-fA-F]{20,})/);
+    const mCt0 = s.match(/ct0["'\s:=]+([0-9a-fA-F]{20,})/);
+    if (mAuth || mCt0) return { authToken: mAuth?.[1] || '', ct0: mCt0?.[1] || '' };
+    return null;
+  }
+
+  function stopObsLoginPoll() {
+    if (state.obsLoginPollTimer) {
+      clearInterval(state.obsLoginPollTimer);
+      state.obsLoginPollTimer = null;
+    }
+  }
+
+  function startObsLoginPoll({ render, load }) {
+    stopObsLoginPoll();
+    state.obsLoginPollTimer = setInterval(async () => {
+      try {
+        const res = await api('/api/observers/login-status');
+        if (!res?.login) return;
+        state.obsLoginStatus = res.login;
+        if (res.login.state !== 'waiting') {
+          stopObsLoginPoll();
+          if (res.login.state === 'captured') {
+            toast(res.login.message || '已自动获取观察号凭证');
+            await load();
+            return;
+          }
+          if (res.login.message) toast(res.login.message);
+          render();
+        }
+      } catch { /* 静默重试 */ }
+    }, 2000);
+  }
 
   function invalidate() {
     for (const [name, slot] of Object.entries(state.slots)) {
@@ -73,6 +126,7 @@
   }
 
   function cancelPending() {
+    stopObsLoginPoll();
     if (searchTimer) {
       clearTimeout(searchTimer);
       searchTimer = null;
@@ -179,11 +233,11 @@
       return `<span class="st-chip running" data-tip="正在后台核验账号状态与粉丝数…"><i class="spin-dot"></i>检测中…</span>`;
     }
     const map = {
-      active: ['published', '✓', '正常运营'],
-      warming: ['scheduled', '养', '养号中'],
-      frozen: ['failed', '✕', '冻结'],
-      abnormal: ['awaiting_user', '!', '异常预警'],
-      inactive: ['idle', '⏸', row.healthLabel || '已暂搁'],
+      active: ['published', ico('check', { size: 11, stroke: 2.3 }), '正常运营'],
+      warming: ['scheduled', ico('sprout', { size: 11 }), '养号中'],
+      frozen: ['failed', ico('x', { size: 11, stroke: 2.3 }), '冻结'],
+      abnormal: ['awaiting_user', ico('triangle-alert', { size: 11 }), '异常预警'],
+      inactive: ['idle', ico('pause', { size: 10 }), row.healthLabel || '已暂搁'],
     };
     const [cls, icon, label] = map[row.health] || ['idle', '?', row.healthLabel || '未知'];
     const tip = (row.healthReasons && row.healthReasons.length)
@@ -237,7 +291,7 @@
     const title = esc(a.displayName || `@${a.handle}`);
     const xUrl = `https://x.com/${encodeURIComponent(a.handle)}`;
     const ownerAttr = a.owner ? ` data-tm-acct-owner="${esc(a.owner)}"` : '';
-    return `<div class="tm-acct-cell"><button type="button" class="tm-acct-btn" data-tm-open-account="${esc(a.handle)}"${ownerAttr}${ctxDataAttrs(ctx)} title="点击查看该账号公开帖子与数据"><b>${title}</b></button><a class="tm-ext-a" href="${xUrl}" target="_blank" rel="noopener noreferrer" title="打开 X 主页">↗</a></div><div class="fine">@${esc(a.handle)}${a.isPersonal ? ' · <span class="tm-tag self">个人矩阵</span>' : ''}${extraBadge}</div>`;
+    return `<div class="tm-acct-cell"><button type="button" class="tm-acct-btn" data-tm-open-account="${esc(a.handle)}"${ownerAttr}${ctxDataAttrs(ctx)} title="点击查看该账号公开帖子与数据"><b>${title}</b></button><a class="tm-ext-a" href="${xUrl}" target="_blank" rel="noopener noreferrer" title="打开 X 主页">↗</a></div><div class="fine">@${esc(a.handle)}${extraBadge}</div>`;
   }
 
   function formatPostTime(isoStr) {
@@ -263,7 +317,7 @@
     return { original: '原创', quote: '引用', self_reply: '串推' }[kind] || '发帖';
   }
 
-  const CHART_PALETTE = ['#4f46e5', '#0071e3', '#10b981', '#f59e0b', '#ec4899', '#06b6d4', '#8b5cf6', '#f97316'];
+  const CHART_PALETTE = ['var(--c1)', 'var(--c2)', 'var(--c3)', 'var(--c4)', 'var(--c5)', 'var(--c6)', 'var(--c7)', 'var(--c8)'];
   let svgUid = 0;
 
   function compactNum(v) {
@@ -331,7 +385,7 @@
     const missingImpOnly = hasAnyPosts && !hasAnyImp && list.some(d => (d.postsCount || 0) > 0 && d.impressions == null);
 
     if (!list.length || (!hasAnyPosts && !hasAnyImp)) {
-      return `<div class="panel tm-chart-card"><div class="ph"><h3>${esc(title)}</h3></div><div class="empty" style="height:210px">当前窗口暂无发帖与曝光记录</div></div>`;
+      return `<div class="panel tm-chart-card"><div class="ph"><h3>${esc(title)}</h3></div><div class="empty empty-rich" style="height:210px">${ico('chart-no-axes-column', { size: 30, cls: 'empty-ico' })}<span>当前窗口暂无发帖与曝光记录</span></div></div>`;
     }
 
     const rawMaxImp = Math.max(...list.map(d => (d.impressions != null && d.impressions > 0 ? d.impressions : 0)), 0);
@@ -360,15 +414,15 @@
     const gridLines = [0, 0.25, 0.5, 0.75, 1].map(r => {
       const y = (padT + plotH * (1 - r)).toFixed(1);
       const val = r === 0 ? '0' : compactNum(maxImp * r);
-      return `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="rgba(15,23,42,.06)" stroke-dasharray="${r === 0 ? '' : '3 3'}"/>
-        ${hasAnyImp ? `<text x="${padL - 6}" y="${Number(y) + 3.5}" text-anchor="end" style="font-size:10.5px;fill:var(--t3)">${esc(val)}</text>` : ''}`;
+      return `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="var(--border-1)" stroke-dasharray="${r === 0 ? '' : '3 3'}"/>
+        ${hasAnyImp ? `<text x="${padL - 6}" y="${Number(y) + 3.5}" text-anchor="end" style="font-size:10.5px;fill:var(--text-4)">${esc(val)}</text>` : ''}`;
     }).join('');
 
     const rightRatios = maxPosts <= 2 ? [0, 1] : [0, 0.5, 1];
     const rightTicks = rightRatios.map(r => {
       const y = (padT + plotH * (1 - r)).toFixed(1);
       const val = Math.round(maxPosts * r);
-      return `<text x="${W - padR + 6}" y="${Number(y) + 3.5}" text-anchor="start" style="font-size:10px;fill:#d97706">${val}帖</text>`;
+      return `<text x="${W - padR + 6}" y="${Number(y) + 3.5}" text-anchor="start" style="font-size:10px;fill:var(--warning)">${val}帖</text>`;
     }).join('');
 
     const linePts = [];
@@ -402,7 +456,7 @@
     const pathD = linePts.map(([x, y], i) => `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
     const dots = linePts.map(([x, y]) => {
       const r = totalDays > 16 ? 2.6 : 3.6;
-      return `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r}" fill="#fff" stroke="#f59e0b" stroke-width="2" pointer-events="none"/>`;
+      return `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r}" fill="var(--surface-1)" stroke="var(--warning)" stroke-width="2" pointer-events="none"/>`;
     }).join('');
 
     const statusBadge = peak && (peak.impressions || 0) > 0
@@ -414,22 +468,22 @@
         <h3>${esc(title)}</h3>
         <span class="note tm-chart-leg">
           ${statusBadge}
-          ${hasAnyImp ? '<span><i style="background:#4f46e5"></i>总曝光</span>' : ''}
-          <span><i style="background:#f59e0b"></i>发帖数</span>
+          ${hasAnyImp ? '<span><i style="background:var(--accent)"></i>总曝光</span>' : ''}
+          <span><i style="background:var(--warning)"></i>发帖数</span>
         </span>
       </div>
       <div class="pb tm-svg-wrap">
         <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="组内日曝光与发帖走势图">
           <defs>
             <linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stop-color="#4f46e5"/>
-              <stop offset="100%" stop-color="#38bdf8" stop-opacity="0.72"/>
+              <stop offset="0%" stop-color="var(--accent)"/>
+              <stop offset="100%" stop-color="var(--accent)" stop-opacity="0.52"/>
             </linearGradient>
           </defs>
           ${gridLines}
           ${rightTicks}
           ${cols}
-          ${linePts.length > 1 ? `<path d="${pathD}" fill="none" stroke="#f59e0b" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>` : ''}
+          ${linePts.length > 1 ? `<path d="${pathD}" fill="none" stroke="var(--warning)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>` : ''}
           ${dots}
         </svg>
       </div>
@@ -443,7 +497,7 @@
       const emptyMsg = !list.length
         ? '暂无账号类型数据'
         : (totalImpressions == null ? '当前窗口曝光尚未获取，暂不绘制占比圆环' : '当前窗口各赛道曝光为 0，暂无占比分布');
-      return `<div class="panel tm-chart-card"><div class="ph"><h3>账号类型曝光占比</h3><span class="note">共 ${list.length} 类赛道</span></div><div class="empty" style="height:210px">${esc(emptyMsg)}</div></div>`;
+      return `<div class="panel tm-chart-card"><div class="ph"><h3>账号类型曝光占比</h3><span class="note">共 ${list.length} 类赛道</span></div><div class="empty empty-rich" style="height:210px">${ico('chart-no-axes-column', { size: 30, cls: 'empty-ico' })}<span>${esc(emptyMsg)}</span></div></div>`;
     }
 
     const r = 56;
@@ -533,7 +587,7 @@
       const share = (safeMetric === 'impressions' || safeMetric === 'postsCount') && sumPos > 0 && val != null && val > 0
         ? ` (${((val / sumPos) * 100).toFixed(1)}%)`
         : (isNeg ? ' (掉粉)' : '');
-      const color = isNeg ? '#dc2626' : CHART_PALETTE[idx % CHART_PALETTE.length];
+      const color = isNeg ? 'var(--danger)' : CHART_PALETTE[idx % CHART_PALETTE.length];
       const valText = val == null
         ? '未获取'
         : (safeMetric === 'followerGrowth'
@@ -573,10 +627,10 @@
     const warmingWithAbn = Math.max(0, (s.abnormalCount || 0) - abnormalOnly);
 
     const segs = [
-      { key: 'active', label: '正常运营', count: active, color: '#16a34a' },
-      { key: 'warming', label: '养号中', count: warming, color: '#0a66d1' },
-      { key: 'abnormal', label: '异常预警', count: abnormalOnly, color: '#f59e0b' },
-      { key: 'frozen', label: '冻结封禁', count: frozen, color: '#dc2626' },
+      { key: 'active', label: '正常运营', count: active, color: 'var(--success)' },
+      { key: 'warming', label: '养号中', count: warming, color: 'var(--accent)' },
+      { key: 'abnormal', label: '异常预警', count: abnormalOnly, color: 'var(--warning)' },
+      { key: 'frozen', label: '冻结封禁', count: frozen, color: 'var(--danger)' },
     ];
     const segPcts = allocateRoundedPcts(segs.map(x => x.count), total, 1);
     const segWidths = allocateRoundedPcts(segs.map(x => x.count), total, 2);
@@ -597,7 +651,7 @@
         const t = o.totalAccounts || 1;
         const abn = Math.max(0, t - (o.activeCount || 0) - (o.warmingCount || 0) - (o.frozenCount || 0));
         const oCounts = [o.activeCount || 0, o.warmingCount || 0, abn, o.frozenCount || 0];
-        const oColors = ['#16a34a', '#0a66d1', '#f59e0b', '#dc2626'];
+        const oColors = ['var(--success)', 'var(--accent)', 'var(--warning)', 'var(--danger)'];
         const oWidths = allocateRoundedPcts(oCounts, t, 2);
         const parts = oCounts.map((c, idx) => (c > 0 ? `<i style="width:${oWidths[idx].toFixed(2)}%;background:${oColors[idx]}"></i>` : '')).join('');
         const tip = `${o.owner}（共 ${o.totalAccounts} 个号 · 点击看详情）\n正常 ${o.activeCount} · 养号 ${o.warmingCount} · 异常 ${o.abnormalCount} · 冻结 ${o.frozenCount}（冻结率 ${o.frozenRate}%）`;
@@ -634,7 +688,7 @@
     if (!top3.length) return '';
 
     const activeMetric = (tab === 'account' && d.metric === 'avgImpressions') ? 'impressions' : d.metric;
-    const crownSvg = `<svg class="tm-crown" viewBox="0 0 28 22" width="26" height="20" aria-hidden="true"><path d="M2.5 18L4.5 6.5L10.2 11.5L14 3.5L17.8 11.5L23.5 6.5L25.5 18H2.5Z" fill="#f59e0b" stroke="#b45309" stroke-width="1.5" stroke-linejoin="round"/><circle cx="14" cy="2.6" r="1.8" fill="#fbbf24"/><circle cx="4.2" cy="5.5" r="1.5" fill="#fbbf24"/><circle cx="23.8" cy="5.5" r="1.5" fill="#fbbf24"/></svg>`;
+    const crownSvg = `<svg class="tm-crown" viewBox="0 0 28 22" width="22" height="18" aria-hidden="true"><path d="M2.5 18L4.5 6.5L10.2 11.5L14 3.5L17.8 11.5L23.5 6.5L25.5 18H2.5Z" fill="var(--warning)" stroke="var(--warning-text)" stroke-width="1.5" stroke-linejoin="round"/><circle cx="14" cy="2.6" r="1.8" fill="var(--warning)"/><circle cx="4.2" cy="5.5" r="1.5" fill="var(--warning)"/><circle cx="23.8" cy="5.5" r="1.5" fill="var(--warning)"/></svg>`;
 
     const buildCard = (r, pos) => {
       const isChamp = pos === 1;
@@ -740,10 +794,10 @@
     const frozen = s.frozenCount || 0;
     const abnormalOnly = Math.max(0, total - active - warming - frozen);
     const segs = [
-      { label: '正常', count: active, color: '#16a34a' },
-      { label: '养号', count: warming, color: '#0a66d1' },
-      { label: '异常', count: abnormalOnly, color: '#f59e0b' },
-      { label: '冻结', count: frozen, color: '#dc2626' },
+      { label: '正常', count: active, color: 'var(--success)' },
+      { label: '养号', count: warming, color: 'var(--accent)' },
+      { label: '异常', count: abnormalOnly, color: 'var(--warning)' },
+      { label: '冻结', count: frozen, color: 'var(--danger)' },
     ];
     const segPcts = allocateRoundedPcts(segs.map(x => x.count), total, 1);
     const segWidths = allocateRoundedPcts(segs.map(x => x.count), total, 2);
@@ -924,7 +978,7 @@
           </div>
           <div class="tm-drawer-hd-actions">
             <a class="btn" href="${xUrl}" target="_blank" rel="noopener noreferrer" style="padding:5px 10px;font-size:12px">X 主页 ↗</a>
-            <button type="button" class="tm-drawer-close" data-tm-dr-close="1" aria-label="关闭抽屉">✕</button>
+            <button type="button" class="tm-drawer-close" data-tm-dr-close="1" aria-label="关闭抽屉">${ico('x', { size: 15 }) || '关闭'}</button>
           </div>
         </div>
         ${renderDrawerRangeBar(dr, d?.window?.fullLabel || '')}`;
@@ -963,7 +1017,7 @@
         </div>
         <div class="tm-drawer-hd-actions">
           ${ownerSelect}
-          <button type="button" class="tm-drawer-close" data-tm-dr-close="1" aria-label="关闭抽屉">✕</button>
+          <button type="button" class="tm-drawer-close" data-tm-dr-close="1" aria-label="关闭抽屉">${ico('x', { size: 15 }) || '关闭'}</button>
         </div>
       </div>
       ${renderDrawerRangeBar(dr, d?.window?.fullLabel || '')}`;
@@ -1114,12 +1168,30 @@
     }
 
     const s = d.summary || {};
-    const cards = `<div class="grid g4">
-      <div class="panel tile accent-blue"><div class="lab">组内账号总数</div><div class="val">${fmt(s.totalAccounts)}</div><div class="dl">正常 ${fmt(s.activeCount)} · 养号 ${fmt(s.warmingCount)} · 冻结 ${fmt(s.frozenCount)}（${s.frozenRate ?? 0}%）${s.abnormalCount ? ` · 异常 ${fmt(s.abnormalCount)}` : ''}</div></div>
-      <div class="panel tile accent-amber"><div class="lab">组内总曝光</div><div class="val">${s.impressions == null ? '未获取' : fmt(s.impressions)}</div><div class="dl">单号均曝光 ${s.avgImpressions == null ? '–' : fmt(s.avgImpressions)} · 成员 ${fmt(s.ownerCount)} 人</div></div>
-      <div class="panel tile accent-green"><div class="lab">组内净涨粉</div><div class="val">${s.followerGrowth == null ? '未获取' : sgn(s.followerGrowth)}</div><div class="dl">单号均涨粉 ${s.avgFollowerGrowth == null ? '–' : sgn(s.avgFollowerGrowth)} · 累计粉丝 ${s.totalFollowers == null ? '–' : fmt(s.totalFollowers)}</div></div>
-      <div class="panel tile accent-indigo"><div class="lab">组内发布条数</div><div class="val">${fmt(s.postsCount)}</div><div class="dl">单号均发布 ${s.avgPosts ?? 0} 帖 · 账号类型 ${fmt(s.accountTypeCount)} 类</div></div>
-    </div>`;
+    const cards = `<div class="grid g4">${kpiCard({
+      icon: 'users',
+      label: '组内账号总数',
+      right: s.abnormalCount ? `<span class="st-l1 warn">${stDot('warn')}<span>异常 ${fmt(s.abnormalCount)}</span></span>` : `<span class="st-l1 ok">${stDot('ok')}<span>正常</span></span>`,
+      value: fmt(s.totalAccounts),
+      footer: `<div class="stat-pairs cols-3"><div class="sp-item"><span class="sp-k">正常</span><b class="sp-v num">${fmt(s.activeCount)}</b></div><div class="sp-item"><span class="sp-k">养号</span><b class="sp-v num">${fmt(s.warmingCount)}</b></div><div class="sp-item"><span class="sp-k">冻结</span><b class="sp-v num">${fmt(s.frozenCount)}</b></div></div>`,
+    })}${kpiCard({
+      icon: 'eye',
+      iconTone: 'accent',
+      label: '组内总曝光',
+      value: s.impressions == null ? '未获取' : fmt(s.impressions),
+      footer: `<div class="stat-pairs"><div class="sp-item"><span class="sp-k">单号均曝光</span><b class="sp-v num">${s.avgImpressions == null ? '—' : fmt(s.avgImpressions)}</b></div><div class="sp-item"><span class="sp-k">成员</span><b class="sp-v num">${fmt(s.ownerCount)} 人</b></div></div>`,
+    })}${kpiCard({
+      icon: 'trending-up',
+      iconTone: 'success',
+      label: '组内净涨粉',
+      value: s.followerGrowth == null ? '未获取' : sgn(s.followerGrowth),
+      footer: `<div class="stat-pairs"><div class="sp-item"><span class="sp-k">单号均涨粉</span><b class="sp-v num">${s.avgFollowerGrowth == null ? '—' : sgn(s.avgFollowerGrowth)}</b></div><div class="sp-item"><span class="sp-k">累计粉丝</span><b class="sp-v num">${s.totalFollowers == null ? '—' : fmt(s.totalFollowers)}</b></div></div>`,
+    })}${kpiCard({
+      icon: 'file-text',
+      label: '组内发布条数',
+      value: fmt(s.postsCount),
+      footer: `<div class="stat-pairs"><div class="sp-item"><span class="sp-k">单号均发布</span><b class="sp-v num">${s.avgPosts ?? 0} 帖</b></div><div class="sp-item"><span class="sp-k">账号类型</span><b class="sp-v num">${fmt(s.accountTypeCount)} 类</b></div></div>`,
+    })}</div>`;
 
     const viewTabs = [
       ['owner', `按成员汇总（${(d.byOwner || []).length}）`],
@@ -1217,9 +1289,9 @@
         <div class="tm-bar-r"><a class="btn" href="#/team/accounts">管理团队名单</a>${syncBtn}</div>
       </div>
       ${cards}
-      <div class="sec"><h2>组内多维可视化</h2><span class="note">悬停图表查看精准明细 · 实时联动当前时间窗口</span></div>
+      <div class="sec"><div class="sec-l"><h2>组内多维可视化</h2><span class="sec-sub">悬停图表查看精准明细 · 实时联动当前时间窗口</span></div></div>
       ${chartsGrid}
-      <div class="sec"><h2>组内多维拆解</h2><span class="note">单库共享采集 · 个人矩阵号已自动归入「${esc(d.viewerOwner || d.config?.selfOwnerName || '我')}」名下</span></div>
+      <div class="sec"><div class="sec-l"><h2>组内多维拆解</h2></div></div>
       <div class="panel">
         <div class="ctabs" style="margin:0 0 14px">${viewTabs}</div>
         ${tableHtml}
@@ -1274,12 +1346,34 @@
       ...(inv.abnormalBreakdown || []).map(b => `<button type="button" class="tm-tag" data-tm-jump-health="abnormal" style="cursor:pointer;border:1px solid rgba(217,119,6,.24);color:var(--warn);background:rgba(245,158,11,.08)" title="点击前往团队名单查看异常预警账号">${esc(b.reason)} ${fmt(b.count)}</button>`),
     ].join('');
 
-    const invCards = `<div class="grid g4">
-      <div class="panel tile accent-blue"><div class="lab">账号盘点（总 / 正常 / 新增）</div><div class="val">${fmt(inv.total)}</div><div class="dl">正常 ${fmt(inv.active)}（${inv.activeRate ?? 0}%）· 养号 ${fmt(inv.warming)} · 新增 +${fmt(inv.newAccounts)}</div></div>
-      <div class="panel tile accent-red"><div class="lab">冻结账号 / 占比</div><div class="val">${fmt(inv.frozen)} <span style="font-size:18px;font-weight:600;color:var(--crit)">${inv.frozenRate ?? 0}%</span></div><div class="dl">异常预警（非冻结）${fmt(inv.abnormal)} 个 · 上周新增 ${fmt(inv.prevNewAccounts)}</div>${breakdownTags ? `<div class="tm-tags" style="margin-top:6px">${breakdownTags}</div>` : ''}</div>
-      <div class="panel tile accent-amber"><div class="lab">周曝光 / 较上周环比</div><div class="val">${tot.impressions == null ? '未获取' : fmt(tot.impressions)}</div><div class="dl">${momChip(tot.mom?.impressions, { showDelta: true }) || '上期无对照'} · 周发布 ${fmt(tot.postsCount)} ${momChip(tot.mom?.postsCount)}</div></div>
-      <div class="panel tile accent-green"><div class="lab">周涨粉 / 较上周环比</div><div class="val">${tot.followerGrowth == null ? '未获取' : sgn(tot.followerGrowth)}</div><div class="dl">${momChip(tot.mom?.followerGrowth, { showDelta: true }) || '上期无对照'} · 单号均曝光 ${tot.avgImpressions == null ? '–' : fmt(tot.avgImpressions)}</div></div>
-    </div>`;
+    const invCards = `<div class="grid g4">${kpiCard({
+      icon: 'users',
+      label: '账号盘点',
+      right: inv.newAccounts ? `<span class="b-tag accent num">新增 +${fmt(inv.newAccounts)}</span>` : '',
+      value: fmt(inv.total),
+      footer: `<div class="stat-pairs"><div class="sp-item"><span class="sp-k">正常运营</span><b class="sp-v num">${fmt(inv.active)} (${inv.activeRate ?? 0}%)</b></div><div class="sp-item"><span class="sp-k">养号</span><b class="sp-v num">${fmt(inv.warming)}</b></div></div>`,
+    })}${kpiCard({
+      icon: 'ban',
+      iconTone: inv.frozen ? 'danger' : '',
+      label: '冻结账号 / 占比',
+      value: fmt(inv.frozen),
+      unit: `${inv.frozenRate ?? 0}%`,
+      footer: `<div class="stat-pairs"><div class="sp-item"><span class="sp-k">异常预警</span><b class="sp-v num">${fmt(inv.abnormal)} 个</b></div><div class="sp-item"><span class="sp-k">上周新增</span><b class="sp-v num">${fmt(inv.prevNewAccounts)}</b></div></div>${breakdownTags ? `<div class="tm-tags" style="margin-top:8px">${breakdownTags}</div>` : ''}`,
+    })}${kpiCard({
+      icon: 'eye',
+      iconTone: 'accent',
+      label: '周曝光 / 环比',
+      right: momChip(tot.mom?.impressions, { showDelta: true }),
+      value: tot.impressions == null ? '未获取' : fmt(tot.impressions),
+      footer: `<div class="stat-pairs"><div class="sp-item"><span class="sp-k">周发布</span><b class="sp-v num">${fmt(tot.postsCount)} 帖</b></div></div>`,
+    })}${kpiCard({
+      icon: 'trending-up',
+      iconTone: 'success',
+      label: '周涨粉 / 环比',
+      right: momChip(tot.mom?.followerGrowth, { showDelta: true }),
+      value: tot.followerGrowth == null ? '未获取' : sgn(tot.followerGrowth),
+      footer: `<div class="stat-pairs"><div class="sp-item"><span class="sp-k">单号均曝光</span><b class="sp-v num">${tot.avgImpressions == null ? '—' : fmt(tot.avgImpressions)}</b></div></div>`,
+    })}</div>`;
 
     const viewTabs = [
       ['owner', `按成员周报（${(d.byOwner || []).length}）`],
@@ -1347,7 +1441,7 @@
         </div>
       </div>
       ${invCards}
-      <div class="sec"><h2>每周三维明细与上周环比</h2><span class="note">周期严格按上海时间上周六 00:00 至本周五 23:59</span></div>
+      <div class="sec"><div class="sec-l"><h2>每周三维明细与上周环比</h2><span class="sec-sub">周期严格按上海时间上周六 00:00 至本周五 23:59</span></div></div>
       <div class="panel">
         <div class="ctabs" style="margin:0 0 14px">${viewTabs}</div>
         ${tbl}
@@ -1469,12 +1563,12 @@
           <span class="st-chip scheduled"><i>↻</i>更新覆盖 ${fmt(s.updateCount)}</span>
           <span class="st-chip published"><i>联</i>关联个人号 ${fmt(s.linkPersonalCount)}</span>
           ${s.duplicateCount ? `<span class="st-chip awaiting_user"><i>重</i>重复跳过 ${fmt(s.duplicateCount)}</span>` : ''}
-          ${s.errorCount ? `<span class="st-chip failed"><i>✕</i>错误跳过 ${fmt(s.errorCount)}</span>` : ''}
+          ${s.errorCount ? `<span class="st-chip failed"><i>${ico('x', { size: 11, stroke: 2.3 })}</i>错误跳过 ${fmt(s.errorCount)}</span>` : ''}
         </div>
         ${errItems.length ? `<div class="tw" style="max-height:180px;overflow:auto;margin-bottom:10px"><table><thead><tr><th>文件行号</th><th>原内容</th><th>原因</th></tr></thead><tbody>${errItems.map(e => `<tr><td>第 ${e.lineNo} 行</td><td>${esc(e.rawHandle || e.handle || '–')}</td><td style="color:var(--crit)">${esc((e.errors || []).join('；'))}</td></tr>`).join('')}</tbody></table></div>` : ''}
         <div style="display:flex;gap:8px;align-items:center">
           <button type="button" class="btn pri" id="tm-imp-commit" ${okCount === 0 ? 'disabled' : ''}>第二步：确认导入 ${okCount} 个账号</button>
-          <span class="fine" style="margin:0">个人矩阵号关联时自动保留原有昵称与备注，绝不污染个人版</span>
+          <span class="fine" style="margin:0">关联已有账号时自动保留原有昵称与备注</span>
         </div>
       </div>`;
     }
@@ -1612,7 +1706,7 @@
           <label>备注<input class="tm-inp" id="tm-ed-note" value="${esc(r.note)}" style="min-width:0"></label>
           <div><button type="button" class="btn pri" id="tm-ed-save" data-handle="${esc(r.handle)}" style="width:100%">保存修改</button></div>
         </div>
-        ${r.isPersonal ? '<div class="fine" style="margin:6px 0 0">提示：该账号属于你的个人矩阵，暂停/移出请前往个人版操作；若仅需从团队统计中移除，请勾选后使用「批量移出团队」（仅解除关联）。</div>' : ''}
+        ${r.isPersonal ? '<div class="fine" style="margin:6px 0 0">提示：如需从团队统计中移除该账号，请勾选后使用「批量移出团队」。</div>' : ''}
       </td></tr>`;
     }).join('') || '<tr><td colspan="9"><div class="empty" style="height:16vh">当前筛选条件下没有账号</div></td></tr>';
 
@@ -1646,22 +1740,24 @@
       </div>`;
   }
 
-  function renderSystemSection(S, foldAttr) {
+  function renderSystemSection(S, foldAttr, { standalone = false } = {}) {
     const cfg = S.teamConfig || { selfOwnerName: '我', teamDayCap: 600, frozenCheckDays: 7 };
     const pool = S.observers || { mode: 'local_chrome', total: 0, enabledCount: 0, readyCount: 0, items: [] };
+    const obsLogin = state.obsLoginStatus || S.observerLogin || { supported: false, state: 'idle', message: '' };
+    const isWaitingLogin = obsLogin.state === 'waiting';
     const expiredCount = (pool.items || []).filter(i => i.state === 'auth_expired').length;
     const modeChip = expiredCount > 0
       ? `<span class="st-chip failed"><i>!</i>${expiredCount} 个观察号会话过期，请更新 Cookie</span>`
       : (pool.mode === 'pool'
-        ? `<span class="st-chip published"><i>✓</i>观察号池（可用 ${pool.readyCount} / 总 ${pool.total}）</span>`
+        ? `<span class="st-chip published"><i>${ico('check', { size: 11, stroke: 2.3 })}</i>观察号池（可用 ${pool.readyCount} / 总 ${pool.total}）</span>`
         : `<span class="st-chip idle"><i>本</i>本机 Chrome 单会话</span>`);
 
     const obsList = (pool.items || []).map(obs => {
       const chipMap = {
-        ready: ['published', '✓', '可用'],
-        cooldown: ['awaiting_user', '⏳', `冷却剩 ${Math.ceil((obs.cooldownSecondsLeft || 0) / 60)}m`],
-        auth_expired: ['failed', '✕', '会话过期'],
-        disabled: ['idle', '⏸', '已停用'],
+        ready: ['published', ico('check', { size: 11, stroke: 2.3 }), '可用'],
+        cooldown: ['awaiting_user', ico('clock', { size: 11 }), `冷却剩 ${Math.ceil((obs.cooldownSecondsLeft || 0) / 60)}m`],
+        auth_expired: ['failed', ico('x', { size: 11, stroke: 2.3 }), '会话过期'],
+        disabled: ['idle', ico('pause', { size: 10 }), '已停用'],
       };
       const [cls, icon, lab] = chipMap[obs.state] || ['idle', '?', obs.stateLabel || obs.state];
       return `<div class="obs-row">
@@ -1680,8 +1776,91 @@
       </div>`;
     }).join('') || '<div class="fine" style="margin:4px 0 10px">尚未添加观察号，当前自动使用本机 Chrome 登录会话。添加 2 个以上观察号后即可自动轮询防 429 限流，并在 Linux VPS 无浏览器运行。</div>';
 
+    const browserLoginBar = isWaitingLogin
+      ? `<div class="obs-login-banner waiting">
+          <div class="olb-l"><span class="spin-dot"></span><span><b>等待你在弹出的独立浏览器窗口里登录 X…</b> 登录成功后会自动保存凭证并关闭该窗口。</span></div>
+          <button type="button" class="btn sm" id="obs-browser-cancel">取消登录</button>
+        </div>`
+      : (obsLogin.state === 'captured' && obsLogin.message
+        ? `<div class="obs-login-banner ok">${ico('shield-check', { size: 15 })}<span>${esc(obsLogin.message)}</span></div>`
+        : '');
+
+    const obsGuideModal = state.obsGuideOpen
+      ? `<div class="modal-mask" id="obs-guide-mask" role="dialog" aria-modal="true" aria-label="如何添加只读观察号">
+          <div class="modal-card obs-guide-modal">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:6px">
+              <h3 style="margin:0">怎么添加只读观察号？</h3>
+              <button type="button" class="ico-btn" id="obs-guide-close" aria-label="关闭">${ico('x', { size: 16 })}</button>
+            </div>
+            <div class="modal-sub">建议使用非主力小号，系统仅读取公开数据，绝不自动发帖或互动。</div>
+            <div class="obs-guide-block">
+              <div class="ogb-hd">方式一：本机一键浏览器登录（最简单，推荐）</div>
+              <p>先在表单填好「观察号备注名」（可选代理），直接点击<b>「打开浏览器登录获取」</b>。系统会弹出一个<b>全新的独立空白 Chrome 窗口</b>（不会影响你平时的浏览器），你在新窗口登录 X 后，凭证会自动获取并加密保存，窗口自动关闭。</p>
+            </div>
+            <div class="obs-guide-block">
+              <div class="ogb-hd">方式二：手动从浏览器开发者工具复制（远程 / VPS 通用）</div>
+              <ol>
+                <li>在浏览器打开并登录 <b>https://x.com</b>，按 <b>F12</b>（Mac 按 <b>⌘ + ⌥ + I</b>）打开开发者工具。</li>
+                <li>切到顶部 <b>Application（应用）</b> → 左侧 <b>Cookies</b> → 点击 <b>https://x.com</b>。</li>
+                <li>在列表中分别找到 <b>auth_token</b> 和 <b>ct0</b> 两行，双击它们的 Value 列复制粘贴到表单即可。</li>
+              </ol>
+              <div class="fine" style="margin:6px 0 0">提示：<code>auth_token</code> 属于浏览器加密保护的 HttpOnly Cookie，所以在控制台执行 <code>document.cookie</code> 是查不到的，必须从 Application → Cookies 里复制。</div>
+            </div>
+            <div class="obs-guide-block">
+              <div class="ogb-hd">方式三：粘贴 Cookie 插件导出的 JSON 自动提取</div>
+              <textarea class="inp" id="obs-json-paste" rows="3" style="height:auto;padding:8px 10px;font-family:var(--font-mono);font-size:12px" placeholder="把 Cookie-Editor / EditThisCookie 导出的 JSON 粘贴到这里，点下方按钮自动填入 auth_token 和 ct0"></textarea>
+              <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px">
+                <button type="button" class="btn sm pri" id="obs-json-apply">提取并填入表单</button>
+              </div>
+            </div>
+          </div>
+        </div>`
+      : '';
+
+    const obsBoxHtml = `<div class="tm-box" style="margin-bottom:0">
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:10px">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <h4 style="margin:0">只读观察号轮询池（observers.json · 600 权限本地保存，永不回显明文）</h4>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          ${modeChip}
+          <button type="button" class="guide-pill" id="obs-guide-open" title="查看观察号分步添加教程">${ico('circle-help', { size: 13 })}<span>怎么添加？</span></button>
+        </div>
+      </div>
+      ${obsList}
+      ${browserLoginBar}
+      <div class="tm-edit-grid" style="margin-top:10px">
+        <label>观察号备注名 *<input class="tm-inp" id="obs-label" placeholder="如：观察号 1" style="min-width:0"></label>
+        <label>auth_token *<input class="tm-inp" id="obs-token" type="password" autocomplete="off" placeholder="X Cookie auth_token" style="min-width:0"></label>
+        <label>ct0 *<input class="tm-inp" id="obs-ct0" type="password" autocomplete="off" placeholder="X Cookie ct0" style="min-width:0"></label>
+        <label>独立代理（选填）<input class="tm-inp" id="obs-proxy" placeholder="http://127.0.0.1:7890" style="min-width:0"></label>
+        <div style="display:flex;gap:8px;align-items:flex-end">
+          <button type="button" class="btn pri" id="obs-add" style="flex:1">+ 添加观察号</button>
+        </div>
+      </div>
+      <div class="obs-quick-bar">
+        <button type="button" class="btn sm" id="obs-browser-login" ${!obsLogin.supported || isWaitingLogin ? 'disabled' : ''} data-tip="${obsLogin.supported ? '拉起一个全新独立临时 Chrome 窗口让你登录 X，登录成功后自动读取 auth_token 与 ct0 并关闭窗口，不串号' : '当前运行环境未检测到本机桌面 Chrome，请点右上角「怎么添加？」按步骤粘贴'}">
+          ${ico('arrow-up-right', { size: 13 })}<span>${isWaitingLogin ? '正在等待浏览器登录…' : '打开浏览器登录并自动获取'}</span>
+        </button>
+        <span class="fine" style="margin:0">${obsLogin.supported ? '无需手动找 Cookie：点左侧按钮弹独立窗口登录 X 即可自动入池，不会影响你平时的 Chrome' : '远程/无桌面环境不支持弹窗登录，请点右上角「怎么添加？」手动复制或粘贴 JSON'}</span>
+      </div>
+    </div>`;
+
+    const baseCfgBox = `<div class="tm-box" style="margin-bottom:14px">
+      <h4>团队基础口径与配额</h4>
+      <div class="tm-edit-grid">
+        <label>团队中我的显示名<input class="tm-inp" id="tm-cfg-self" value="${esc(cfg.selfOwnerName)}" style="min-width:0"></label>
+        <label>团队每日采集调用上限<input class="tm-inp" id="tm-cfg-cap" type="number" min="50" max="5000" value="${esc(cfg.teamDayCap)}" style="min-width:0"></label>
+        <label>冻结号复查间隔（天）<input class="tm-inp" id="tm-cfg-frozen" type="number" min="1" max="60" value="${esc(cfg.frozenCheckDays)}" style="min-width:0"></label>
+        <div style="display:flex;gap:8px">
+          <button type="button" class="btn pri" id="tm-cfg-save">保存团队配置</button>
+          <button type="button" class="btn" data-ops-sync="team" ${S.ops?.running ? 'disabled' : ''}>立即采集团队</button>
+        </div>
+      </div>
+    </div>`;
+
     // 有观察号会话过期时自动展开折叠卡片，确保显性告警不漏看
-    const openAttr = expiredCount > 0 ? `${foldAttr('team-cfg')} open` : foldAttr('team-cfg');
+    const openAttr = (standalone || expiredCount > 0 || isWaitingLogin) ? `${foldAttr('team-cfg')} open` : foldAttr('team-cfg');
     const teamMcp = S.teamMcp || { serverName: 'x-team-monitor', command: 'node', entryPath: 'mcp-team.mjs', dataDir: '', tools: [] };
     const teamMcpEntry = {
       command: teamMcp.command,
@@ -1692,41 +1871,18 @@
     const teamMcpToolsHtml = (teamMcp.tools || []).map(t => `<div class="mcp-tool"><code>${esc(t.name)}</code><span>${esc(t.description)}</span></div>`).join('');
     const teamMcpPrompt = `请帮我把本地「X 团队数据监控」独立只读 MCP Server（与个人版完全隔离）配置到当前 AI 客户端：\n1. 服务名：${teamMcp.serverName}\n2. 启动命令：${teamMcp.command} ${teamMcp.entryPath}\n3. 环境变量：XM_DATA_DIR=${teamMcp.dataDir}\n配置完成后请调用 get_team_overview 核验连通。`;
 
-    return `<details class="panel cfg-fold" ${openAttr}>
-      <summary><div class="cfg-fold-hd"><h3>团队配置与观察号轮询池</h3>${expiredCount > 0 ? `<span class="st-chip failed"><i>!</i>${expiredCount} 个观察号过期</span>` : `<span class="fine" style="margin:0">我的名字：${esc(cfg.selfOwnerName)} · 日限额 ${fmt(cfg.teamDayCap)} · ${pool.mode === 'pool' ? `观察号池 ${pool.readyCount}/${pool.total} 可用` : '本机 Chrome'}</span>`}</div></summary>
-      <div class="cfg-fold-body">
-        <div class="tm-box" style="margin-bottom:14px">
-          <h4>团队基础口径与配额</h4>
-          <div class="tm-edit-grid">
-            <label>团队中我的显示名<input class="tm-inp" id="tm-cfg-self" value="${esc(cfg.selfOwnerName)}" style="min-width:0"></label>
-            <label>团队每日采集调用上限<input class="tm-inp" id="tm-cfg-cap" type="number" min="50" max="5000" value="${esc(cfg.teamDayCap)}" style="min-width:0"></label>
-            <label>冻结号复查间隔（天）<input class="tm-inp" id="tm-cfg-frozen" type="number" min="1" max="60" value="${esc(cfg.frozenCheckDays)}" style="min-width:0"></label>
-            <div style="display:flex;gap:8px">
-              <button type="button" class="btn pri" id="tm-cfg-save">保存团队配置</button>
-              <button type="button" class="btn" data-ops-sync="team" ${S.ops?.running ? 'disabled' : ''}>立即采集团队</button>
-            </div>
-          </div>
-        </div>
-        <div class="tm-box" style="margin-bottom:0">
-          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:10px">
-            <h4 style="margin:0">只读观察号轮询池（observers.json · 600 权限本地保存，永不回显明文）</h4>
-            ${modeChip}
-          </div>
-          ${obsList}
-          <div class="tm-edit-grid" style="margin-top:10px">
-            <label>观察号备注名 *<input class="tm-inp" id="obs-label" placeholder="如：观察号 1" style="min-width:0"></label>
-            <label>auth_token *<input class="tm-inp" id="obs-token" type="password" autocomplete="off" placeholder="X Cookie auth_token" style="min-width:0"></label>
-            <label>ct0 *<input class="tm-inp" id="obs-ct0" type="password" autocomplete="off" placeholder="X Cookie ct0" style="min-width:0"></label>
-            <label>独立代理（选填）<input class="tm-inp" id="obs-proxy" placeholder="http://127.0.0.1:7890" style="min-width:0"></label>
-            <div><button type="button" class="btn pri" id="obs-add" style="width:100%">+ 添加观察号</button></div>
-          </div>
-        </div>
-      </div>
-    </details>
+    const mainSection = standalone
+      ? `<div class="panel" style="padding:18px 20px">${baseCfgBox}${obsBoxHtml}</div>`
+      : `<details class="panel cfg-fold" ${openAttr}>
+          <summary><div class="cfg-fold-hd"><h3>团队配置与观察号轮询池</h3>${expiredCount > 0 ? `<span class="st-chip failed"><i>!</i>${expiredCount} 个观察号过期</span>` : `<span class="fine" style="margin:0">我的名字：${esc(cfg.selfOwnerName)} · 日限额 ${fmt(cfg.teamDayCap)} · ${pool.mode === 'pool' ? `观察号池 ${pool.readyCount}/${pool.total} 可用` : '本机 Chrome'}</span>`}</div></summary>
+          <div class="cfg-fold-body">${baseCfgBox}${obsBoxHtml}</div>
+        </details>`;
+
+    return `${mainSection}
     <details class="panel cfg-fold" ${foldAttr('team-mcp')}>
-      <summary><div class="cfg-fold-hd"><h3>团队独立 MCP 外部 AI 接入（x-team-monitor）</h3><span class="st-chip published"><i>✓</i>${(teamMcp.tools || []).length || 5} 个团队只读工具 · 与个人 MCP 物理隔离</span></div></summary>
+      <summary><div class="cfg-fold-hd"><h3>团队独立 MCP 外部 AI 接入（x-team-monitor）</h3><span class="st-chip published"><i>${ico('check', { size: 11, stroke: 2.3 })}</i>${(teamMcp.tools || []).length || 5} 个团队只读工具 · 与个人 MCP 物理隔离</span></div></summary>
       <div class="cfg-fold-body">
-        <div class="fine" style="margin:0 0 8px">专用于全组宏观复盘、周六→周五周报、人员/单号排名与冻结异常归因；与下方个人版 <code>x-matrix-monitor</code> 物理拆分为两个独立 MCP Server，杜绝 AI 混淆队友账号与你的个人矩阵。</div>
+        <div class="fine" style="margin:0 0 8px">专用于全组宏观复盘、周六→周五周报、人员/单号排名与冻结异常归因；与个人版 <code>x-matrix-monitor</code> 物理拆分为两个独立 MCP Server，杜绝 AI 混淆队友账号与你的个人矩阵。</div>
         ${teamMcpToolsHtml ? `<div class="mcp-tools">${teamMcpToolsHtml}</div>` : ''}
         <div class="agent-prompt" style="border-top:0;margin-top:4px;padding-top:0">
           <div class="agent-prompt-bar">
@@ -1739,7 +1895,8 @@
           <pre>${esc(teamMcpJson)}</pre>
         </div>
       </div>
-    </details>`;
+    </details>
+    ${obsGuideModal}`;
   }
 
   function readCtxFromEl(el) {
@@ -1995,7 +2152,7 @@
     if (t.id === 'tm-batch-remove') {
       const handles = [...state.acctSelected];
       if (!handles.length) return true;
-      if (!confirm(`确认将已勾选的 ${handles.length} 个账号移出团队名单？（个人矩阵号只会解除团队关联，绝不影响个人版）`)) return true;
+      if (!confirm(`确认将已勾选的 ${handles.length} 个账号移出团队名单？`)) return true;
       t.disabled = true;
       try {
         const res = await postJson('/api/team/accounts', { action: 'batch', batchAction: 'remove', handles });
@@ -2023,6 +2180,60 @@
         await load();
       } catch (err) { toast(err.message); }
       finally { if (t.isConnected) t.disabled = false; }
+      return true;
+    }
+    if (t.closest('#obs-guide-open')) {
+      state.obsGuideOpen = true;
+      render();
+      return true;
+    }
+    if (t.closest('#obs-guide-close') || t.id === 'obs-guide-mask') {
+      state.obsGuideOpen = false;
+      render();
+      return true;
+    }
+    if (t.id === 'obs-json-apply') {
+      const raw = $('#obs-json-paste')?.value || '';
+      const parsed = parseCookieJsonText(raw);
+      if (!parsed || (!parsed.authToken && !parsed.ct0)) {
+        toast('未识别到 auth_token 或 ct0，请检查复制内容');
+        return true;
+      }
+      state.obsGuideOpen = false;
+      render();
+      if (parsed.authToken && $('#obs-token')) $('#obs-token').value = parsed.authToken;
+      if (parsed.ct0 && $('#obs-ct0')) $('#obs-ct0').value = parsed.ct0;
+      toast(parsed.authToken && parsed.ct0 ? '已自动填入 auth_token 与 ct0，点「+ 添加观察号」即可保存' : '已填入部分字段，请补全剩余一项');
+      return true;
+    }
+    if (t.closest('#obs-browser-login')) {
+      const btn = t.closest('#obs-browser-login');
+      btn.disabled = true;
+      try {
+        const res = await postJson('/api/observers', {
+          action: 'browser_login_start',
+          label: ($('#obs-label')?.value || '').trim(),
+          proxy: ($('#obs-proxy')?.value || '').trim(),
+        });
+        state.obsLoginStatus = res.login;
+        toast('已弹出独立浏览器窗口，请完成 X 登录');
+        render();
+        startObsLoginPoll({ render, load });
+      } catch (err) {
+        toast(err.message);
+      } finally {
+        if (btn.isConnected) btn.disabled = false;
+      }
+      return true;
+    }
+    if (t.closest('#obs-browser-cancel')) {
+      try {
+        const res = await postJson('/api/observers', { action: 'browser_login_cancel' });
+        stopObsLoginPoll();
+        state.obsLoginStatus = res.login;
+        toast('已取消浏览器登录');
+        render();
+      } catch (err) { toast(err.message); }
       return true;
     }
     if (t.id === 'obs-add') {
@@ -2164,7 +2375,14 @@
 
   if (typeof addEventListener === 'function') {
     addEventListener('keydown', (e) => {
-      if (e.key !== 'Escape' || !state.drawer.open) return;
+      if (e.key !== 'Escape') return;
+      if (state.obsGuideOpen) {
+        state.obsGuideOpen = false;
+        const mask = document.getElementById('obs-guide-mask');
+        if (mask) mask.remove();
+        return;
+      }
+      if (!state.drawer.open) return;
       if (document.getElementById?.('rem-modal')) return;
       const activeTag = document.activeElement?.tagName;
       if (activeTag === 'SELECT') return;

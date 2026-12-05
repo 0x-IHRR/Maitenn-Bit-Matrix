@@ -30,6 +30,7 @@ export function mapUserResult(handle, parsed, fallbackError = '') {
         id: String(data.id),
         username: String(data.screenName || handle).replace(/^@/, ''),
         name: String(data.name || ''),
+        profile_image_url: String(data.profileImageUrl || ''),
         protected: data.protected === true,
         public_metrics: {
           followers_count: metricOrNull(data.followers),

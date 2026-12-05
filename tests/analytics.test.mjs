@@ -89,6 +89,22 @@ test('异常检测能识别搜索不可见、疑似限流与突击连发', () =>
   }));
   const reverseTags = detectAnomalies({ search_visible: 1 }, reversePosts, now);
   assert.equal(reverseTags.some(t => t.code === 'cadence_burst'), false);
+
+  // 跌破百播 + 低权外链（非养号、粉丝 < 2000、近 7 天 3 帖均播 < 100 且正文带外链）
+  const lowPosts = [
+    { createdAt: '2026-12-03T06:00:00Z', impressions: 40, text: '看资源 https://example.com/1' },
+    { createdAt: '2026-12-02T06:00:00Z', impressions: 50, text: '第二条内容' },
+    { createdAt: '2026-12-01T06:00:00Z', impressions: 60, text: '第三条内容' },
+  ];
+  const lowTags = detectAnomalies({ search_visible: 1, followers: 300, status: 'ok' }, lowPosts, now);
+  assert.equal(lowTags.some(t => t.code === 'below_100_floor'), true);
+  assert.equal(lowTags.some(t => t.code === 'early_external_link'), true);
+
+  // 养号中不误报跌破百播；>= 2000 粉不误报低权外链
+  const warmTags = detectAnomalies({ search_visible: 1, followers: 30, status: 'warming' }, lowPosts, now);
+  assert.equal(warmTags.some(t => t.code === 'below_100_floor'), false);
+  const matureTags = detectAnomalies({ search_visible: 1, followers: 3500, status: 'ok' }, lowPosts, now);
+  assert.equal(matureTags.some(t => t.code === 'early_external_link'), false);
 });
 
 test('briefing.json 读写与 checkSearchVisibility 离线闭环', async () => {

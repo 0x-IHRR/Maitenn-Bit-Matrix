@@ -1,14 +1,58 @@
-// 从麦田 mt.js 复制的公共函数。导航是矩阵 / 流量 / 名单 / 系统。
+// 公共渲染工具、顶栏、双主题兼容图标辅助与轻量浮层提示。
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const fmt = (n) => n == null ? '–' : Math.round(n).toLocaleString('en-US');
+const fmt = (n) => n == null ? '—' : Math.round(n).toLocaleString('en-US');
 const sgn = (n) => (n > 0 ? '+' : '') + fmt(n);
 const pad = (n) => String(n).padStart(2, '0');
-const pct = (a, b, d = 0) => b ? (a / b * 100).toFixed(d) + '%' : '–';
+const pct = (a, b, d = 0) => b ? (a / b * 100).toFixed(d) + '%' : '—';
 const sum = (arr, k) => arr.reduce((s, r) => s + (r[k] || 0), 0);
 const PN = { bilibili: 'B站', douyin: '抖音', xhs: '小红书', channels: '视频号', youtube: 'YouTube', x: 'X', instagram: 'Instagram' };
-const LOGO = { x: { d: 'M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.638 7.584H.474l8.6-9.83L0 1.154h7.594l5.243 6.932ZM17.61 20.644h2.039L6.486 3.24H4.298Z', bg: '#16161a', dark: 1 } };
-const logo = (p) => { const l = LOGO[p]; if (!l) return ''; return `<span class="lg" style="--bg:${l.bg}">${l.img ? `<img src="${l.img}" alt="">` : `<svg viewBox="0 0 24 24">${l.stroke ? `<path d="${l.stroke}" fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round"/>` : `<path d="${l.d}" fill="#fff"/>`}</svg>`}</span>`; };
+const LOGO = { x: { d: 'M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.638 7.584H.474l8.6-9.83L0 1.154h7.594l5.243 6.932ZM17.61 20.644h2.039L6.486 3.24H4.298Z', bg: 'var(--text-1)', dark: 1 } };
+const ico = (name, opts) => (typeof window !== 'undefined' && window.Icons ? window.Icons.svg(name, opts) : '');
+const icoBox = (name, tone = '', size = 15) => (typeof window !== 'undefined' && window.Icons ? window.Icons.box(name, tone, size) : '');
+const stDot = (tone = 'ok') => `<i class="st-dot ${tone}" aria-hidden="true"></i>`;
+const avatarChar = (name = '') => {
+  const s = String(name || '').replace(/^@/, '').trim();
+  return esc(s ? Array.from(s)[0].toUpperCase() : 'X');
+};
+const accountAvatar = (name = '', avatarUrl = '', cls = '') => {
+  const raw = String(avatarUrl || '').trim();
+  const safe = /^https?:\/\//i.test(raw) ? raw.replace(/_normal(\.\w+)(\?.*)?$/i, '_200x200$1$2') : '';
+  const sizeCls = cls ? ` ${cls}` : '';
+  if (!safe) return `<span class="acct-ava${sizeCls}">${avatarChar(name)}</span>`;
+  return `<span class="acct-ava${sizeCls} has-img"><img src="${esc(safe)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.parentElement.classList.remove('has-img');this.remove()"><span>${avatarChar(name)}</span></span>`;
+};
+// 迷你健康度环形进度（用于矩阵表与运营卡片）
+function healthRing(score, zone = 'green', size = 22) {
+  const s = Math.max(0, Math.min(100, Number(score) || 0));
+  const r = 8.5;
+  const c = 2 * Math.PI * r;
+  const dash = (s / 100) * c;
+  const tone = zone === 'red' ? 'danger' : (zone === 'yellow' ? 'warning' : 'success');
+  return `<span class="h-ring ${tone}" style="--rs:${size}px" aria-hidden="true"><svg width="${size}" height="${size}" viewBox="0 0 22 22"><circle class="h-ring-bg" cx="11" cy="11" r="${r}" fill="none" stroke-width="2.2"/><circle class="h-ring-fg" cx="11" cy="11" r="${r}" fill="none" stroke-width="2.2" stroke-linecap="round" stroke-dasharray="${dash.toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 11 11)"/></svg></span>`;
+}
+// 统一的新版左对齐 KPI 指标卡（带图标方块、可选右侧胶囊、大数字与底部数据底栏）
+function kpiCard({ icon = 'activity', iconTone = '', label = '', right = '', value = '', unit = '', footer = '', footerTip = '', countKey = '', countVal = null, countPrefix = '', countSuffix = '', extraCls = '', progress = null }) {
+  const valAttrs = countKey && countVal != null && Number.isFinite(Number(countVal))
+    ? ` data-count-key="${esc(countKey)}" data-count-val="${Number(countVal)}"${countPrefix ? ` data-count-prefix="${esc(countPrefix)}"` : ''}${countSuffix ? ` data-count-suffix="${esc(countSuffix)}"` : ''}`
+    : '';
+  const unitHtml = unit ? `<span class="kpi-u">${unit}</span>` : '';
+  const progHtml = progress
+    ? `<div class="kpi-prog ${progress.done ? 'done' : ''}"><i style="width:${Number(progress.pct || 0).toFixed(1)}%"></i></div>`
+    : '';
+  const ftHtml = (footer || progHtml)
+    ? `<div class="kpi-ft"${footerTip ? ` data-tip="${esc(footerTip)}"` : ''}>${progHtml}${footer}</div>`
+    : '';
+  return `<div class="panel tile fx-card ${extraCls}">
+    <div class="kpi-top">
+      <div class="kpi-id">${icoBox(icon, iconTone, 14)}<span class="lab">${label}</span></div>
+      ${right ? `<div class="kpi-r">${right}</div>` : ''}
+    </div>
+    <div class="kpi-val-row"><div class="val num"${valAttrs}>${value}</div>${unitHtml}</div>
+    ${ftHtml}
+  </div>`;
+}
+const logo = (p) => { const l = LOGO[p]; if (!l) return ''; return `<span class="lg" style="--bg:${l.bg}">${l.img ? `<img src="${l.img}" alt="">` : `<svg viewBox="0 0 24 24">${l.stroke ? `<path d="${l.stroke}" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>` : `<path d="${l.d}" fill="currentColor"/>`}</svg>`}</span>`; };
 const safeUrl = (u) => { const s = String(u || '').trim(); return /^https?:\/\//i.test(s) ? esc(s) : ''; };
 const shanghaiParts = (iso) => new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Shanghai', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(iso));
 const when = (iso) => {
@@ -20,7 +64,17 @@ const when = (iso) => {
   return `${Number(pick('month'))}/${Number(pick('day'))} ${pick('hour')}:${pick('minute')}`;
 };
 const ago = (iso) => { const m = Math.round((Date.now() - new Date(iso)) / 60000); return m < 1 ? '刚刚' : m < 60 ? m + ' 分钟前' : m < 1440 ? Math.round(m / 60) + ' 小时前' : Math.round(m / 1440) + ' 天前'; };
-const chip = (t) => `<span class="st-chip ${esc(t.state)}"><i>${({ published: '✓', scheduled: '◷', awaiting_user: '!', filled: '!', failed: '✕', not_logged_in: '✕', running: '…', planned: '◌' })[t.state] || '○'}</i>${esc(t.stateCn)}</span>`;
+const chip = (t) => {
+  const iconMap = {
+    published: ico('check', { size: 11, stroke: 2.2 }),
+    scheduled: ico('clock', { size: 11, stroke: 2 }),
+    awaiting_user: ico('triangle-alert', { size: 11, stroke: 2 }),
+    filled: ico('info', { size: 11, stroke: 2 }),
+    failed: ico('x', { size: 11, stroke: 2.2 }),
+    not_logged_in: ico('x', { size: 11, stroke: 2.2 }),
+  };
+  return `<span class="st-chip ${esc(t.state)}"><i>${iconMap[t.state] || ''}</i>${esc(t.stateCn)}</span>`;
+};
 const delta = (a, b) => { if (!b) return '<span style="color:var(--t3)">前 7 天没有数据</span>'; const p = (a - b) / b * 100; return `<span class="pill ${p >= 0 ? 'up' : 'down'}">${p >= 0 ? '↑' : '↓'} ${Math.abs(p).toFixed(0)}%</span><span style="color:var(--t3)">较前 7 天 ${fmt(b)}</span>`; };
 async function api(p) { const r = await fetch(p); if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.status); return r.json(); }
 function toast(t, ms = 2600) { const d = document.createElement('div'); d.className = 'toast'; d.textContent = t; document.body.append(d); setTimeout(() => d.remove(), ms); }
@@ -55,24 +109,27 @@ function statusLights(O, mode = 'personal') {
   const schedHint = `每日定时采集：矩阵 ${(sched.matrix || []).join(' / ') || '未设'}${sched.benchmark?.length ? ` · 对标 ${sched.benchmark.join(' / ')}` : ''}${sched.team?.length ? ` · 团队 ${sched.team.join(' / ')}` : ''}`;
   const runState = isRunning
     ? ['ok', '采集中…', '后台正在执行只读采集，完成后页面将自动刷新']
-    : !lastRun ? ['warn', '尚未采集', `采集通道待运行：尚未执行过采集任务\n${schedHint}`]
-      : lastRun.status === 'ok' ? ['ok', `更新 ${shortRunTime || '正常'}`, `采集通道正常\n最近完成：${when(runIso)}（${ago(runIso)}）· 入库 ${lastRun.posts_kept ?? 0} 帖\n${schedHint}`]
-        : lastRun.status === 'partial' ? ['warn', `更新 ${shortRunTime || '部分'}`, `采集通道部分完成\n最近运行：${when(runIso)}（${ago(runIso)}）${lastRun.note ? `\n说明：${lastRun.note}` : ''}\n${schedHint}`]
+    : !lastRun ? ['warn', '待采集', `采集通道待运行：尚未执行过采集任务\n${schedHint}`]
+      : lastRun.status === 'ok' ? ['ok', `${shortRunTime || '正常'} 更新`, `采集通道正常\n最近完成：${when(runIso)}（${ago(runIso)}）· 入库 ${lastRun.posts_kept ?? 0} 帖\n${schedHint}`]
+        : lastRun.status === 'partial' ? ['warn', `${shortRunTime || '部分'} 更新`, `采集通道部分完成\n最近运行：${when(runIso)}（${ago(runIso)}）${lastRun.note ? `\n说明：${lastRun.note}` : ''}\n${schedHint}`]
           : ['bad', `采集异常`, `采集通道异常\n最近失败：${when(runIso)}（${ago(runIso)}）${lastRun.note ? `\n原因：${lastRun.note}` : ''}\n${schedHint}`];
 
   if (mode === 'team') {
     const pool = O.observers || { mode: 'local_chrome', total: 0, readyCount: 0, items: [] };
     const expiredCount = (pool.items || []).filter(i => i.state === 'auth_expired').length;
     const poolCls = expiredCount > 0 ? 'bad' : (pool.mode === 'pool' && pool.readyCount === 0 ? 'warn' : 'ok');
+    const overallCls = [runState[0], poolCls].includes('bad') ? 'bad' : ([runState[0], poolCls].includes('warn') ? 'warn' : 'ok');
     const poolText = expiredCount > 0
       ? `观察号过期 ${expiredCount}`
-      : (pool.mode === 'pool' ? `观察号池 ${pool.readyCount}/${pool.total}` : '本机采集通道');
-    const poolTip = expiredCount > 0
-      ? `有 ${expiredCount} 个只读观察号会话已过期，请点击前往系统页更新 Cookie`
-      : (pool.mode === 'pool' ? `多观察号轮询池已启用（可用 ${pool.readyCount} / 总 ${pool.total}）` : '当前使用本机 Chrome 登录会话；可在系统页添加观察号轮询池');
-    return `<span class="light ok" data-tip="守护服务运行中&#10;本机常驻监控服务在线">守护服务</span>`
-      + `<a class="light ${runState[0]}" href="#/system" data-tip="${esc(runState[2])}">${esc(runState[1])}</a>`
-      + `<a class="light ${poolCls}" href="#/system" data-tip="${esc(poolTip)}">${esc(poolText)}</a>`;
+      : (pool.mode === 'pool' ? `观察号池 ${pool.readyCount}/${pool.total}` : '本机通道');
+    const tip = [
+      '守护服务运行中',
+      runState[2],
+      expiredCount > 0
+        ? `有 ${expiredCount} 个只读观察号会话已过期，点击前往系统页更新`
+        : (pool.mode === 'pool' ? `多观察号轮询池已启用（可用 ${pool.readyCount} / 总 ${pool.total}）` : '当前使用本机采集通道；可在系统页添加观察号轮询池'),
+    ].join('\n');
+    return `<a class="sys-pill ${overallCls}" href="#/system" data-tip="${esc(tip)}">${stDot(overallCls)}<span>运行中</span><span class="sys-sep">·</span><span>${esc(runState[1])}</span><span class="sys-sep">·</span><span class="${poolCls === 'bad' ? 'sys-bad' : ''}">${esc(poolText)}</span></a>`;
   }
 
   const myRows = (O.matrixViews?.['7d']?.rows || O.matrix || []).filter(r => r.list === 'matrix');
@@ -85,14 +142,15 @@ function statusLights(O, mode = 'personal') {
   }
   const okCnt = Math.max(0, total - badCnt - warnCnt);
   const accCls = badCnt > 0 ? 'bad' : (warnCnt > 0 ? 'warn' : 'ok');
-  const accText = total ? `账号健康 ${okCnt}/${total}` : '账号健康 –';
-  const accTip = total
-    ? `矩阵共 ${total} 个号\n正常：${okCnt} 个${warnCnt ? `\n预警：${warnCnt} 个` : ''}${badCnt ? `\n异常/不可见：${badCnt} 个` : ''}`
-    : '还没有观察中的矩阵号';
-
-  return `<span class="light ok" data-tip="守护服务运行中&#10;本机常驻监控服务在线">守护服务</span>`
-    + `<a class="light ${runState[0]}" href="#/system" data-tip="${esc(runState[2])}">${esc(runState[1])}</a>`
-    + `<a class="light ${accCls}" href="#/matrix" data-tip="${esc(accTip)}">${esc(accText)}</a>`
+  const overallCls = [runState[0], accCls].includes('bad') ? 'bad' : ([runState[0], accCls].includes('warn') ? 'warn' : 'ok');
+  const accText = total ? `${okCnt}/${total} 健康` : '暂无账号';
+  const tip = [
+    '守护服务运行中',
+    runState[2],
+    total ? `矩阵共 ${total} 个号：正常 ${okCnt}${warnCnt ? ` · 预警 ${warnCnt}` : ''}${badCnt ? ` · 异常 ${badCnt}` : ''}` : '还没有观察中的矩阵号',
+  ].join('\n');
+  const href = badCnt > 0 ? '#/matrix' : '#/system';
+  return `<a class="sys-pill ${overallCls}" href="${href}" data-tip="${esc(tip)}">${stDot(overallCls)}<span>运行中</span><span class="sys-sep">·</span><span>${esc(runState[1])}</span><span class="sys-sep">·</span><span class="${accCls === 'bad' ? 'sys-bad' : ''}">${esc(accText)}</span></a>`
     + healthLight(O.health || {});
 }
 function topbar(O, on, mode = 'personal') {
@@ -112,6 +170,7 @@ function topbar(O, on, mode = 'personal') {
     ]
     : [
       ['#/screen', '大屏', 'screen'],
+      ['#/ops', '运营', 'ops'],
       ['#/matrix', '矩阵', 'matrix'],
       ['#/traffic', '复盘', 'traffic'],
       ['#/calendar', '日历', 'calendar'],
@@ -124,19 +183,24 @@ function topbar(O, on, mode = 'personal') {
     + `<button type="button" class="${!isTeam ? 'on' : ''}" data-ws-mode="personal" title="切换到个人矩阵看板">个人</button>`
     + `<button type="button" class="${isTeam ? 'on' : ''}" data-ws-mode="team" title="切换到团队数据看板">团队</button>`
     + `</div>`;
-  return `<div class="top"><a class="logo" href="${logoHref}">X 矩阵数据监控${logoBadge}</a><div class="nav">${nav.map(([href, text, key]) => `<a class="${key === on ? 'on' : ''}" href="${href}">${text}</a>`).join('')}</div>
+  const isDark = typeof window !== 'undefined' && window.FX?.getTheme?.() === 'dark';
+  const themeBtn = `<button type="button" class="ico-btn theme-btn" data-theme-toggle="1" title="${isDark ? '切换到白天浅色' : '切换到星辰深色'}" aria-label="切换主题">${ico(isDark ? 'sun' : 'moon', { size: 15 })}</button>`;
+  return `<div class="top">
+    <a class="logo" href="${logoHref}"><span class="logo-mark">${ico('x-mark', { size: 14 })}</span><span class="logo-txt">矩阵数据监控</span>${logoBadge}</a>
+    <div class="nav">${nav.map(([href, text, key]) => `<a class="${key === on ? 'on' : ''}" href="${href}">${text}</a>`).join('')}</div>
     <div class="lights">${statusLights(O, mode)}</div>
     ${switcher}
-    <div class="clock"><small>${Number(pick('month'))}/${Number(pick('day'))} 周${week}</small>${pick('hour')}:${pick('minute')}</div>
-    </div>`;
+    ${themeBtn}
+    <div class="clock"><small>${Number(pick('month'))}/${Number(pick('day'))} 周${week}</small><b class="num">${pick('hour')}:${pick('minute')}</b></div>
+  </div>`;
 }
 function niceMax(v) { const p = Math.pow(10, Math.floor(Math.log10(Math.max(v, 1)))); const m = v / p; return (m <= 1 ? 1 : m <= 1.5 ? 1.5 : m <= 2 ? 2 : m <= 3 ? 3 : m <= 4 ? 4 : m <= 5 ? 5 : m <= 7.5 ? 7.5 : 10) * p; }
 function drawCols(el, rows, unit = '') {
   const w = el.clientWidth, h = el.clientHeight; if (w < 60 || h < 60 || !rows.length) return;
   const L = 52, R = 6, T = 18, B = 20, n = rows.length, pw = w - L - R, ph = h - T - B, band = pw / n, bw = Math.min(24, Math.max(2, band - 4));
   const top = niceMax(Math.max(...rows.map(r => r.y), 1)), Y = (v) => T + ph - v / top * ph, id = 'g' + Math.random().toString(36).slice(2, 7);
-  let s = `<svg width="${w}" height="${h}"><defs><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0071e3"/><stop offset="1" stop-color="#0071e3" stop-opacity=".45"/></linearGradient></defs>`;
-  for (const t of [0, top / 2, top]) s += `<line x1="${L}" x2="${w - R}" y1="${Y(t)}" y2="${Y(t)}" stroke="rgba(0,0,0,.07)"/><text x="${L - 6}" y="${Y(t) + 4}" text-anchor="end">${unit}${t >= 10000 ? t / 10000 + '万' : fmt(t)}</text>`;
+  let s = `<svg width="${w}" height="${h}"><defs><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--accent)"/><stop offset="1" stop-color="var(--accent)" stop-opacity=".45"/></linearGradient></defs>`;
+  for (const t of [0, top / 2, top]) s += `<line x1="${L}" x2="${w - R}" y1="${Y(t)}" y2="${Y(t)}" stroke="var(--border-1)"/><text x="${L - 6}" y="${Y(t) + 4}" text-anchor="end">${unit}${t >= 10000 ? t / 10000 + '万' : fmt(t)}</text>`;
   rows.forEach((r, i) => {
     const x = L + i * band + (band - bw) / 2, bh = r.y / top * ph, y = Y(r.y), rr = Math.min(5, bh, bw / 2);
     if (r.y > 0) s += `<path class="bar" style="animation-delay:${i * 14}ms" opacity="${i >= n - 7 ? 1 : .42}" d="M${x.toFixed(1)},${(T + ph).toFixed(1)} V${(y + rr).toFixed(1)} q0,${-rr} ${rr},${-rr} h${(bw - 2 * rr).toFixed(1)} q${rr},0 ${rr},${rr} V${(T + ph).toFixed(1)} Z" fill="url(#${id})"/>`;
@@ -155,11 +219,11 @@ function drawLines(el, series) {
   const L = 52, R = 70, T = 14, B = 22, x0 = Math.min(...all.map(p => p[0])), x1 = Math.max(...all.map(p => p[0])), top = niceMax(Math.max(...all.map(p => p[1]), 1));
   const X = (t) => L + (t - x0) / (x1 - x0) * (w - L - R), Y = (v) => T + (h - T - B) - v / top * (h - T - B);
   let s = `<svg width="${w}" height="${h}">`;
-  for (const t of [0, top / 2, top]) s += `<line x1="${L}" x2="${w - R}" y1="${Y(t)}" y2="${Y(t)}" stroke="rgba(42,54,200,.2)"/><text x="${L - 6}" y="${Y(t) + 4}" text-anchor="end">${t >= 10000 ? t / 10000 + '万' : fmt(t)}</text>`;
-  series.forEach((sr, i) => { if (!sr.pts.length) return; const last = sr.pts[sr.pts.length - 1];
+  for (const t of [0, top / 2, top]) s += `<line x1="${L}" x2="${w - R}" y1="${Y(t)}" y2="${Y(t)}" stroke="var(--border-1)"/><text x="${L - 6}" y="${Y(t) + 4}" text-anchor="end">${t >= 10000 ? t / 10000 + '万' : fmt(t)}</text>`;
+  series.forEach((sr) => { if (!sr.pts.length) return; const last = sr.pts[sr.pts.length - 1];
     const colorKey = Object.keys(PN).find(k => PN[k] === sr.name);
-    const stroke = colorKey ? `var(--p-${colorKey})` : '#0071e3';
-    s += `<polyline points="${sr.pts.map(p => X(p[0]).toFixed(1) + ',' + Y(p[1]).toFixed(1)).join(' ')}" fill="none" stroke="${stroke}" stroke-opacity="1" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/><circle cx="${X(last[0]).toFixed(1)}" cy="${Y(last[1]).toFixed(1)}" r="4" fill="${stroke}" stroke="#fff" stroke-width="2" data-tip="${esc(sr.name)}  ${fmt(last[1])}"/><text x="${(X(last[0]) + 8).toFixed(1)}" y="${(Y(last[1]) + 4).toFixed(1)}" style="fill:var(--t2)">${esc(sr.name)}</text>`; });
+    const stroke = colorKey ? `var(--p-${colorKey})` : 'var(--accent)';
+    s += `<polyline points="${sr.pts.map(p => X(p[0]).toFixed(1) + ',' + Y(p[1]).toFixed(1)).join(' ')}" fill="none" stroke="${stroke}" stroke-opacity="1" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/><circle cx="${X(last[0]).toFixed(1)}" cy="${Y(last[1]).toFixed(1)}" r="4" fill="${stroke}" stroke="var(--surface-1)" stroke-width="2" data-tip="${esc(sr.name)}  ${fmt(last[1])}"/><text x="${(X(last[0]) + 8).toFixed(1)}" y="${(Y(last[1]) + 4).toFixed(1)}" style="fill:var(--t2)">${esc(sr.name)}</text>`; });
   const f = (t) => { const d = new Date(t); return `${d.getMonth() + 1}/${d.getDate()} ${pad(d.getHours())}:00`; };
   s += `<text x="${L}" y="${h - 5}">${f(x0)}</text><text x="${w - R}" y="${h - 5}" text-anchor="end">${f(x1)}</text>`;
   el.innerHTML = s + '</svg>';

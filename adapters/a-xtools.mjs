@@ -47,6 +47,7 @@ export function normalizeUsers(body) {
       handle: String(user.username).replace(/^@/, ''),
       user_id: String(user.id),
       name: user.name || '',
+      avatar_url: String(user.profile_image_url || user.profileImageUrl || ''),
       protected: user.protected === true,
       followers: metricOrNull(metrics, 'followers_count'),
       following: metricOrNull(metrics, 'following_count'),

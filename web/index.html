@@ -1,26 +1,28 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="light">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex,nofollow">
-<meta name="theme-color" content="#f5f5f7">
+<meta name="theme-color" content="#F4F5F7">
 <title>X 矩阵数据监控</title>
+<script>try{var t=localStorage.getItem('xm_theme')==='dark'?'dark':'light';document.documentElement.dataset.theme=t;if(t==='dark'){var m=document.querySelector('meta[name="theme-color"]');if(m)m.content='#09090B';}}catch(e){}</script>
 <link rel="icon" href="/static/icon-180.png">
 <link rel="apple-touch-icon" href="/static/icon-180.png">
 <link rel="manifest" href="/manifest.webmanifest">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
+<link rel="preload" href="/static/fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/static/mt.css">
 </head>
 <body>
 <div class="bgfx"><i></i><i></i><i></i></div>
 <div class="page" id="app"><div class="empty" style="height:60vh">加载中…</div></div>
+<script src="/static/icons.js"></script>
 <script src="/static/mt.js"></script>
 <script src="/static/metrics.js"></script>
 <script src="/static/editorial.js"></script>
+<script src="/static/ops.js"></script>
 <script src="/static/team.js"></script>
+<script src="/static/fx.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>

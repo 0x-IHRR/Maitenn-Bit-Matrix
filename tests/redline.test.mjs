@@ -57,11 +57,15 @@ test('代码里没有发帖或互动调用', () => {
   assert.match(app, /postJson\(\s*['"]\/api\/watchlist['"]/);
   // 确保前端调用的所有本机 POST 端点均在批准的管理白名单内
   const teamJs = fs.readFileSync(path.join(root, 'web/team.js'), 'utf8');
+  const opsJs = fs.readFileSync(path.join(root, 'web/ops.js'), 'utf8');
   assert.doesNotMatch(teamJs, /fetch\(\s*['"]https?:/);
   assert.doesNotMatch(teamJs, /method\s*:/);
+  assert.doesNotMatch(opsJs, /fetch\(\s*['"]https?:/);
+  assert.doesNotMatch(opsJs, /method\s*:/);
   const postPaths = [
     ...[...app.matchAll(/postJson\(\s*['"]([^'"]+)['"]/g)].map(m => m[1]),
     ...[...teamJs.matchAll(/postJson\(\s*['"]([^'"]+)['"]/g)].map(m => m[1]),
+    ...[...opsJs.matchAll(/postJson\(\s*['"]([^'"]+)['"]/g)].map(m => m[1]),
   ];
   const allowedPosts = new Set(['/api/watchlist', '/api/kpi', '/api/telegram', '/api/ops', '/api/ai', '/api/reminders', '/api/team/config', '/api/team/accounts', '/api/observers']);
   for (const p of postPaths) assert.equal(allowedPosts.has(p), true, `未批准的 POST 端点：${p}`);

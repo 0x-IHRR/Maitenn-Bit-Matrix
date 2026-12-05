@@ -9,12 +9,12 @@ import { executeTool, TOOL_DEFS } from '../lib/mcp-tools.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 
-test('MCP 7 个工具均能正确读取矩阵/对标/热力图/排期并写入首页运营建议', async () => {
+test('MCP 8 个工具均能正确读取矩阵/对标/热力图/排期/运营工作台并写入运营建议', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'xm-mcp-'));
   const db = openDatabase(path.join(dir, 'monitor.db'));
   const now = new Date('2026-12-03T15:00:00Z');
   try {
-    assert.equal(TOOL_DEFS.length, 7);
+    assert.equal(TOOL_DEFS.length, 8);
     db.prepare(`INSERT INTO watchlist (handle, list, "group", display_name, enabled, status, search_visible, updated_at, updated_by) VALUES ('m1', 'matrix', '短剧', '越界短剧', 1, 'ok', 0, ?, 'test')`).run(now.toISOString());
     db.prepare(`INSERT INTO watchlist (handle, list, "group", display_name, enabled, status, search_visible, updated_at, updated_by) VALUES ('b1', 'benchmark', '对标', '爱南', 1, 'ok', 1, ?, 'test')`).run(now.toISOString());
     db.prepare(`INSERT INTO account_snapshots (handle, run_id, source, fetched_at, followers, status) VALUES ('m1', 'r1', 'A', ?, 1075, 'ok')`).run(now.toISOString());
@@ -44,6 +44,14 @@ test('MCP 7 个工具均能正确读取矩阵/对标/热力图/排期并写入�
     assert.equal(detail.account.handle, 'm1');
     assert.equal(detail.posts.length, 1);
     assert.equal(detail.account.bookmarkPermille, 5);
+    assert.equal(detail.opsDiagnosis.handle, 'm1');
+    assert.equal(detail.opsDiagnosis.stage, 'recovering');
+
+    const wb = await executeTool('get_ops_workbench', {}, { db, dataDir: dir, now });
+    assert.equal(wb.counts.totalAccounts, 1);
+    assert.equal(wb.rescueQueue.length, 1);
+    const wbMd = await executeTool('get_ops_workbench', { format: 'markdown' }, { db, dataDir: dir, now });
+    assert.match(wbMd.markdown, /SOP 策略对照/);
 
     const heat = await executeTool('get_posting_heatmap', { scope: 'benchmark', lang: 'zh' }, { db, dataDir: dir, now });
     assert.equal(heat.hours24.weekday[22].medianViews, 50000);
@@ -112,7 +120,7 @@ test('mcp.mjs stdio JSON-RPC 端到端协议握手与工具调用', async () => 
     assert.equal(responses[0].id, 1);
     assert.equal(responses[0].result.serverInfo.name, 'x-matrix-monitor');
     assert.equal(responses[1].id, 2);
-    assert.equal(responses[1].result.tools.length, 7);
+    assert.equal(responses[1].result.tools.length, 8);
     assert.equal(responses[2].id, 3);
     const payload = JSON.parse(responses[2].result.content[0].text);
     assert.equal(payload.range, '30d');
