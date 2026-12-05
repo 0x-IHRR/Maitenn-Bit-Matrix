@@ -19,9 +19,11 @@ test('前端脚本（mt.js / team.js / app.js）语法完整解析，个人复�
     assert.doesNotThrow(() => new Function(code), `${rel} 存在语法错误`);
   }
 
-  // 验证个人版复盘最高曝光帖已补齐「评」数据
+  // 验证个人版复盘最高曝光帖已补齐「评」数据，且保留首次进入提醒弹窗（仅移除顶栏铃铛）
   const appCode = fs.readFileSync(path.join(ROOT, 'web/app.js'), 'utf8');
   assert.match(appCode, /`评 \$\{metricText\(row\.top\.replies\)\}`/);
+  assert.match(appCode, /id="rem-modal"/);
+  assert.doesNotMatch(appCode, /id="bell-pop"/);
 
   // 在隔离 VM 中运行 mt.js + team.js，验证顶栏双模式切换与系统观察号池渲染
   const mtCode = fs.readFileSync(path.join(ROOT, 'web/mt.js'), 'utf8');

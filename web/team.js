@@ -2116,6 +2116,7 @@
   if (typeof addEventListener === 'function') {
     addEventListener('keydown', (e) => {
       if (e.key !== 'Escape' || !state.drawer.open) return;
+      if (document.getElementById?.('rem-modal')) return;
       const activeTag = document.activeElement?.tagName;
       if (activeTag === 'SELECT') return;
       closeDrawer();

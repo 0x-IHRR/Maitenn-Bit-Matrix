@@ -20,6 +20,7 @@ let calCache = new Map();
 let postCache = new Map();
 let openFolds = new Set();
 let envAutoChecked = false;
+let modalDismissed = false;
 let probePollTimer = null;
 const clientErrors = [];
 function pushClientError(kind, msg) {
@@ -692,6 +693,7 @@ function vSystem() {
   const tg = S.telegram || { enabled: false, hasToken: false, chatId: '' };
   const ai = S.ai || { enabled: false, hasKey: false, baseUrl: '', model: '' };
   const autostart = S.autostart || { supported: false, enabled: false };
+  const remItems = S.reminders?.items || [];
   const ops = S.ops || { running: false, task: '', lastResult: null, lastError: '', env: null };
   const env = ops.env;
   const foldAttr = (id) => `data-fold-id="${id}"${openFolds.has(id) ? ' open' : ''}`;
@@ -753,6 +755,19 @@ function vSystem() {
   }).join('') || '<div class="empty" style="height:12vh">还没有运行记录</div>';
   const deadRows = dead.map(account => `<div class="prow pl-row"><span class="st-chip failed"><i>!</i>${esc(deadLabel(account.status))}</span><span>${esc(nameOf(account.handle))} (@${esc(account.handle)})${account.detail ? ` · ${esc(account.detail)}` : ''}</span></div>`).join('') || '<div class="fine" style="margin:4px 0">没有失效账号</div>';
   const conflictRows = conflicts.length ? conflicts.map(() => '<div class="prow pl-row"><span class="st-chip awaiting_user"><i>!</i>冲突</span></div>').join('') : '<div class="fine" style="margin:4px 0">没有冲突副本</div>';
+
+  const remTable = remItems.length ? `<div class="tw"><table class="rem-tbl">
+    <thead><tr><th class="col-sw">启用</th><th class="col-title">填报事项</th><th class="col-cyc">周期</th><th class="col-aud">适用人员</th><th class="col-st">状态</th><th class="col-note">说明</th><th class="col-act">操作</th></tr></thead>
+    <tbody>${remItems.map(r => `<tr>
+      <td class="col-sw"><input class="switch" type="checkbox" data-rem-toggle="${esc(r.id)}" ${r.enabled ? 'checked' : ''}></td>
+      <td class="col-title">${esc(r.title)}</td>
+      <td class="col-cyc"><span class="b-tag win">${esc(r.scheduleText)}</span></td>
+      <td class="col-aud">${r.audience ? `<span class="b-tag">${esc(r.audience)}</span>` : '<span style="color:var(--t3)">–</span>'}</td>
+      <td class="col-st"><div class="rem-st-wrap">${r.completed ? '<span class="st-chip published"><i>✓</i>本周期已读</span>' : (r.due ? '<span class="st-chip awaiting_user"><i>!</i>今日待办</span>' : '<span class="st-chip idle"><i>○</i>未到期</span>')}${r.notifyTelegram ? '<span class="b-tag time">TG</span>' : ''}</div></td>
+      <td class="col-note">${r.note ? esc(r.note) : '<span style="color:var(--t3)">–</span>'}</td>
+      <td class="col-act"><button class="btn" type="button" data-rem-del="${esc(r.id)}" style="padding:4px 10px;font-size:12px">删除</button></td>
+    </tr>`).join('')}</tbody>
+  </table></div>` : '<div class="fine" style="margin:0 0 8px">暂未添加定时提醒规则。展开下方按钮即可自由添加周期填报提醒。</div>';
 
   after = () => {
     if (!env && !envAutoChecked) {
@@ -823,6 +838,41 @@ function vSystem() {
             <div><label class="lab" for="sched-bench">参考对标采集时段（0–4 档，留空不自动抓对标）</label><input class="inp" id="sched-bench" value="${esc((syncSched.benchmark || []).join(', '))}" placeholder="10:00"></div>
           </div>
           <div class="btns" style="margin-top:10px"><button class="btn pri" type="button" id="sched-save">保存并同步定时任务</button></div>
+        </div>
+      </details>
+    </div>
+
+    ${sec('定时工作提醒', '')}
+    <div class="panel">
+      ${remTable}
+      <details class="cfg-fold" ${foldAttr('rem-add')} style="margin:10px 0 0;padding:10px 0 0;border-top:1px solid var(--line)">
+        <summary><div class="cfg-fold-hd"><span style="font-size:13.5px;font-weight:600;color:var(--accent)">+ 添加新定时提醒</span></div></summary>
+        <div class="cfg-fold-body" style="border-top:0;padding-top:6px">
+          <div class="grid2">
+            <div><label class="lab" for="rem-title">填报事项</label><input class="inp" id="rem-title" placeholder="例如：每周自媒体数据表"></div>
+            <div><label class="lab" for="rem-audience">适用人员（可选）</label><input class="inp" id="rem-audience" placeholder="例如：全员 / 常规短剧负责人"></div>
+            <div>
+              <label class="lab" for="rem-type">提醒周期</label>
+              <select class="inp" id="rem-type">
+                <option value="daily">每天</option>
+                <option value="weekly">每周指定星期</option>
+                <option value="every_n_days">每 N 天</option>
+                <option value="monthly">每月指定日期</option>
+                <option value="month_last_day">每月最后一天</option>
+                <option value="once">单次指定日期</option>
+              </select>
+            </div>
+            <div>
+              <label class="lab" for="rem-day">周期参数（每周填 1-7；每 N 天填天数；每月填 1-28；每天/月末留空）</label>
+              <input class="inp" id="rem-day" placeholder="例如：周五填 5；每 7 天填 7">
+            </div>
+          </div>
+          <label class="lab" for="rem-note">填写说明（可选）</label>
+          <input class="inp" id="rem-note" placeholder="例如：选择当周标签页">
+          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-top:10px">
+            <label class="swrow" style="margin:0"><input class="switch" type="checkbox" id="rem-tg"><span>到期当天同步推送到 Telegram</span></label>
+            <button class="btn pri" type="button" id="rem-add">添加定时提醒</button>
+          </div>
         </div>
       </details>
     </div>
@@ -956,9 +1006,33 @@ function vSystem() {
     </div>`;
 }
 
+function renderReminderModal() {
+  const rem = S?.reminders || { items: [], due: [], popupDue: [] };
+  if (modalDismissed || !(rem.popupDue || []).length) return '';
+  const rows = rem.popupDue.map(r => `<div class="modal-row">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+      <b>${esc(r.title)}</b>
+      <div style="display:flex;gap:6px;flex-wrap:wrap">${r.audience ? `<span class="b-tag">${esc(r.audience)}</span>` : ''}<span class="b-tag win">${esc(r.scheduleText)}</span></div>
+    </div>
+    ${r.note ? `<div class="fine" style="margin:0">${esc(r.note)}</div>` : ''}
+    <div class="btns"><button class="btn pri" type="button" data-rem-done="${esc(r.id)}" style="padding:5px 14px;font-size:12.5px">已读</button></div>
+  </div>`).join('');
+  return `<div class="modal-mask" id="rem-modal">
+    <div class="modal-card" role="dialog" aria-modal="true">
+      <h3>今日工作提醒</h3>
+      <div class="modal-sub">今天有 ${rem.popupDue.length} 项固定填报事项待查看</div>
+      <div class="modal-list">${rows}</div>
+      <div class="modal-ft">
+        <button class="btn" type="button" id="rem-snooze-all">稍后提醒</button>
+        <button class="btn pri" type="button" id="rem-done-all">全部已读</button>
+      </div>
+    </div>
+  </div>`;
+}
+
 function isEditingForm() {
   const ae = document.activeElement;
-  return Boolean(ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName) && /^(wl|kpi|tg|ai|sched|tm|obs)-/.test(ae.id || ''));
+  return Boolean(ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName) && /^(wl|kpi|tg|ai|rem|sched|tm|obs)-/.test(ae.id || ''));
 }
 function render() {
   const activeEl = document.activeElement;
@@ -999,7 +1073,7 @@ function render() {
     ? `team-${teamViews[teamSub] ? teamSub : 'overview'}`
     : (key === 'posts' || key === 'post' ? 'matrix' : (views[key] ? key : 'screen'));
   after = () => {};
-  $('#app').innerHTML = topbar(S, navActive, workspaceMode) + view();
+  $('#app').innerHTML = topbar(S, navActive, workspaceMode) + view() + renderReminderModal();
   after();
   if (focusKeep) {
     const nextEl = document.getElementById(focusKeep.id);
@@ -1049,6 +1123,63 @@ document.addEventListener('click', async (event) => {
     return;
   }
   if (window.TeamUI && await TeamUI.handleClick(event, { render, load })) return;
+  if (event.target.id === 'rem-done-all') {
+    modalDismissed = true;
+    try { await postJson('/api/reminders', { action: 'complete_all' }); toast('已全部标为已读'); await load(); }
+    catch (error) { toast(error.message); render(); }
+    return;
+  }
+  if (event.target.id === 'rem-snooze-all') {
+    modalDismissed = true;
+    try { await postJson('/api/reminders', { action: 'snooze_all' }); await load(); }
+    catch { render(); }
+    return;
+  }
+  const remDoneBtn = event.target.closest('[data-rem-done]');
+  if (remDoneBtn) {
+    remDoneBtn.disabled = true;
+    try {
+      await postJson('/api/reminders', { action: 'complete', id: remDoneBtn.dataset.remDone });
+      toast('已标为已读');
+      await load();
+    } catch (error) { toast(error.message); }
+    finally { if (remDoneBtn.isConnected) remDoneBtn.disabled = false; }
+    return;
+  }
+  if (event.target.id === 'rem-add') {
+    event.target.disabled = true;
+    try {
+      const scheduleType = $('#rem-type').value;
+      const rawDay = ($('#rem-day').value || '').trim();
+      const payload = {
+        action: 'add',
+        title: $('#rem-title').value,
+        audience: $('#rem-audience')?.value || '',
+        note: $('#rem-note')?.value || '',
+        scheduleType,
+        dayOfWeek: scheduleType === 'weekly' ? Number(rawDay || 5) : 5,
+        intervalDays: scheduleType === 'every_n_days' ? Number(rawDay || 7) : 7,
+        dayOfMonth: scheduleType === 'monthly' ? Number(rawDay || 1) : 1,
+        onceDate: scheduleType === 'once' ? rawDay : '',
+        notifyTelegram: $('#rem-tg').checked,
+      };
+      await postJson('/api/reminders', payload);
+      toast('已添加定时工作提醒');
+      await load();
+    } catch (error) { toast(error.message); }
+    finally { if (event.target.isConnected) event.target.disabled = false; }
+    return;
+  }
+  const remDelBtn = event.target.closest('[data-rem-del]');
+  if (remDelBtn) {
+    if (!confirm('删除这条定时提醒规则？')) return;
+    try {
+      await postJson('/api/reminders', { action: 'delete', id: remDelBtn.dataset.remDel });
+      toast('已删除提醒规则');
+      await load();
+    } catch (error) { toast(error.message); }
+    return;
+  }
   const pauseBtn = event.target.closest('[data-pause]');
   if (pauseBtn) {
     const handle = pauseBtn.dataset.pause;
@@ -1510,6 +1641,18 @@ document.addEventListener('change', async (event) => {
     try {
       const res = await postJson('/api/ops', { action: 'autostart', enabled: input.checked });
       toast(res.message || (input.checked ? '已开启开机自启' : '已关闭开机自启'));
+      await load();
+    } catch (error) {
+      toast(error.message);
+      input.checked = !input.checked;
+      input.disabled = false;
+    }
+    return;
+  }
+  if (input.matches?.('[data-rem-toggle]')) {
+    input.disabled = true;
+    try {
+      await postJson('/api/reminders', { action: 'toggle', id: input.dataset.remToggle, enabled: input.checked });
       await load();
     } catch (error) {
       toast(error.message);
